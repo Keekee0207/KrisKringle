@@ -53,13 +53,34 @@ function readSessionMap(req: Request): SessionMap {
   }
 }
 
-function writeSessionMap(res: Response, map: SessionMap, activeEmail?: string) {
-  const isProd = process.env.NODE_ENV === 'production';
+let lastObservedBaseUrl: string | null = null;
+
+function getBaseUrlForRequest(req: Request): string {
+  const configured = process.env.APP_URL?.trim().replace(/\/$/, '');
+  if (configured && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(configured)) {
+    return configured;
+  }
+  const protoHeader = req.get('x-forwarded-proto')?.split(',')[0]?.trim();
+  const hostHeader = req.get('x-forwarded-host')?.split(',')[0]?.trim() || req.get('host');
+  if (hostHeader) {
+    const proto = protoHeader || req.protocol || 'http';
+    const url = `${proto}://${hostHeader}`;
+    if (!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(url)) {
+      lastObservedBaseUrl = url;
+    }
+    return url;
+  }
+  return lastObservedBaseUrl || getAppBaseUrl();
+}
+
+function writeSessionMap(req: Request, res: Response, map: SessionMap, activeEmail?: string) {
+  const protoHeader = req.get('x-forwarded-proto')?.split(',')[0]?.trim();
+  const isHttps = req.secure || protoHeader === 'https';
   res.cookie('kk_sessions', JSON.stringify(map), {
     httpOnly: true,
     signed: true,
     sameSite: 'lax',
-    secure: isProd && getAppBaseUrl().startsWith('https://'),
+    secure: isHttps,
     maxAge: 1000 * 60 * 60 * 24 * 60, // 60 days
   });
   if (activeEmail) {
@@ -67,7 +88,7 @@ function writeSessionMap(res: Response, map: SessionMap, activeEmail?: string) {
       httpOnly: true,
       signed: true,
       sameSite: 'lax',
-      secure: isProd && getAppBaseUrl().startsWith('https://'),
+      secure: isHttps,
       maxAge: 1000 * 60 * 60 * 24 * 60,
     });
   }
@@ -266,9 +287,9 @@ app.post('/api/games', async (req, res) => {
       organizerToken,
       email: emailClean,
     };
-    writeSessionMap(res, sessions, emailClean);
+    writeSessionMap(req, res, sessions, emailClean);
 
-    const baseUrl = getAppBaseUrl();
+    const baseUrl = getBaseUrlForRequest(req);
     const inviteUrl = `${baseUrl}/join/${code}`;
     const magicUrl = `${baseUrl}/game/${code}?token=${accessToken}`;
 
@@ -408,9 +429,9 @@ app.post('/api/games/:code/join', async (req, res) => {
       organizerToken: isOrg ? game.organizer_token : undefined,
       email: emailClean,
     };
-    writeSessionMap(res, sessions, emailClean);
+    writeSessionMap(req, res, sessions, emailClean);
 
-    const baseUrl = getAppBaseUrl();
+    const baseUrl = getBaseUrlForRequest(req);
     const magicUrl = `${baseUrl}/game/${game.code}?token=${accessToken}`;
 
     await sendAndLogEmail({
@@ -482,7 +503,7 @@ app.post('/api/auth/login', async (req, res) => {
           organizerToken: game.organizer_token,
           email: game.organizer_email,
         };
-        writeSessionMap(res, sessions, game.organizer_email);
+        writeSessionMap(req, res, sessions, game.organizer_email);
         res.json({ ok: true, gameCode: game.code });
         return;
       }
@@ -503,7 +524,7 @@ app.post('/api/auth/login', async (req, res) => {
         organizerToken: p.is_organizer ? game.organizer_token : undefined,
         email: p.email,
       };
-      writeSessionMap(res, sessions, p.email);
+      writeSessionMap(req, res, sessions, p.email);
       res.json({ ok: true, gameCode: game.code });
       return;
     }
@@ -525,7 +546,7 @@ app.post('/api/auth/login', async (req, res) => {
     }
 
     if (sendPinEmail) {
-      const baseUrl = getAppBaseUrl();
+      const baseUrl = getBaseUrlForRequest(req);
       const targetToken = participant ? participant.access_token : game.organizer_token;
       const targetPin = participant ? participant.access_pin : game.organizer_token.slice(0, 6).toUpperCase();
       const targetName = participant ? participant.name : game.organizer_name;
@@ -579,7 +600,7 @@ app.post('/api/auth/login', async (req, res) => {
         participant?.is_organizer || emailClean === game.organizer_email ? game.organizer_token : undefined,
       email: emailClean,
     };
-    writeSessionMap(res, sessions, emailClean);
+    writeSessionMap(req, res, sessions, emailClean);
 
     res.json({ ok: true, gameCode: game.code });
   } catch (err) {
@@ -648,7 +669,7 @@ app.get('/api/games/:code/dashboard', async (req, res) => {
         organizerToken: auth.isOrganizer ? game.organizer_token : undefined,
         email: auth.participant?.email || game.organizer_email,
       };
-      writeSessionMap(res, sessions, auth.participant?.email || game.organizer_email);
+      writeSessionMap(req, res, sessions, auth.participant?.email || game.organizer_email);
     }
 
     const allParticipants = await queryAll<ParticipantRow>(
@@ -830,7 +851,7 @@ app.get('/api/games/:code/dashboard', async (req, res) => {
       reveal = { mySanta, guessedCorrectly, pairings };
     }
 
-    const baseUrl = getAppBaseUrl();
+    const baseUrl = getBaseUrlForRequest(req);
 
     res.json({
       game: sanitizeGamePublic(game),
@@ -1021,7 +1042,7 @@ app.post('/api/games/:code/assign', async (req, res) => {
     ];
     await executeBatch(batchStatements);
 
-    const baseUrl = getAppBaseUrl();
+    const baseUrl = getBaseUrlForRequest(req);
 
     await Promise.all(
       participants.map((santa) => {
@@ -1129,7 +1150,7 @@ app.post('/api/games/:code/tasks', async (req, res) => {
     );
 
     const taskId = result.lastInsertRowid;
-    const baseUrl = getAppBaseUrl();
+    const baseUrl = getBaseUrlForRequest(req);
     const gifteeMagicUrl = `${baseUrl}/game/${game.code}?token=${giftee.access_token}`;
 
     await sendAndLogEmail({
@@ -1244,7 +1265,7 @@ app.post('/api/games/:code/reminders', async (req, res) => {
 
     const sentTodaySet = new Set(todayCounts.filter((r) => Number(r.c) > 0).map((r) => Number(r.santa_id)));
     const assignMap = new Map(assignments.map((a) => [Number(a.santa_id), Number(a.giftee_id)]));
-    const baseUrl = getAppBaseUrl();
+    const baseUrl = getBaseUrlForRequest(req);
     const toRemind = participants.filter((p) => !sentTodaySet.has(Number(p.id)));
     await Promise.all(
       toRemind.map((p) => {
@@ -1283,14 +1304,14 @@ app.post('/api/games/:code/reminders', async (req, res) => {
 });
 
 // Open Final Gift Exchange & Guessing phase
-async function openExchangePhase(game: GameRow) {
+async function openExchangePhase(game: GameRow, overrideBaseUrl?: string) {
   await executeSql("UPDATE games SET status = 'exchange', exchange_opened_at = datetime('now') WHERE id = ?", [
     game.id,
   ]);
   const participants = await queryAll<ParticipantRow>('SELECT * FROM participants WHERE game_id = ?', [
     game.id,
   ]);
-  const baseUrl = getAppBaseUrl();
+  const baseUrl = overrideBaseUrl || lastObservedBaseUrl || getAppBaseUrl();
 
   await Promise.all(
     participants.map((p) =>
@@ -1331,7 +1352,7 @@ app.post('/api/games/:code/open-exchange', async (req, res) => {
       res.status(400).json({ error: 'Game must be in the assigned phase first.' });
       return;
     }
-    await openExchangePhase(game);
+    await openExchangePhase(game, getBaseUrlForRequest(req));
     res.json({ ok: true });
   } catch (err) {
     console.error('POST /api/games/:code/open-exchange error:', err);
@@ -1423,7 +1444,7 @@ app.post('/api/games/:code/reveal', async (req, res) => {
         [game.id]
       ),
     ]);
-    const baseUrl = getAppBaseUrl();
+    const baseUrl = getBaseUrlForRequest(req);
 
     await Promise.all(
       participants.map((p) => {

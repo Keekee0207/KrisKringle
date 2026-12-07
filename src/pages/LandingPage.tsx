@@ -59,14 +59,32 @@ export function LandingPage({ onEmailActivity }: LandingPageProps) {
     inviteUrl: string;
     accessPin: string;
   } | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedItem, setCopiedItem] = useState<string | null>(null);
   const [stats, setStats] = useState<{ gamesCount: number; tasksCount: number } | null>(null);
+  const [myGames, setMyGames] = useState<
+    Array<{
+      code: string;
+      name: string;
+      status: string;
+      exchangeDate: string;
+      budget: string;
+      role: string;
+    }>
+  >([]);
 
-  useEffect(() => {
+  const refreshHomeData = () => {
     api
       .getStats()
       .then((s) => setStats({ gamesCount: s.gamesCount, tasksCount: s.tasksCount }))
       .catch(() => {});
+    api
+      .getMyGames()
+      .then((res) => setMyGames(res.games || []))
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    refreshHomeData();
   }, []);
 
   const handleCreate = async (e: FormEvent) => {
@@ -85,12 +103,15 @@ export function LandingPage({ onEmailActivity }: LandingPageProps) {
         startDate,
         exchangeDate,
       });
+      const liveOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+      const liveInviteUrl = liveOrigin ? `${liveOrigin}/join/${res.game.code}` : res.inviteUrl;
       setCreatedResult({
         code: res.game.code,
         name: res.game.name,
-        inviteUrl: res.inviteUrl,
+        inviteUrl: liveInviteUrl,
         accessPin: res.accessPin,
       });
+      refreshHomeData();
       onEmailActivity();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create game.');
@@ -101,19 +122,29 @@ export function LandingPage({ onEmailActivity }: LandingPageProps) {
 
   const handleJoinLookup = (e: FormEvent) => {
     e.preventDefault();
-    const cleaned = joinCode.trim().toUpperCase();
-    if (!cleaned) {
+    const raw = joinCode.trim();
+    if (!raw) {
       setError('Enter an invitation code like KRIS-7X4M.');
+      return;
+    }
+    const codeMatch = raw.toUpperCase().match(/KRIS-[A-Z0-9]+/);
+    const cleaned = codeMatch
+      ? codeMatch[0]
+      : raw
+          .replace(/^https?:\/\/[^/]+\/join\//i, '')
+          .split(/[\s?#]/)[0]
+          .toUpperCase();
+    if (!cleaned) {
+      setError('Enter a valid invitation code like KRIS-7X4M.');
       return;
     }
     navigate(`/join/${encodeURIComponent(cleaned)}`);
   };
 
-  const copyInvite = async () => {
-    if (!createdResult) return;
-    await navigator.clipboard.writeText(createdResult.inviteUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const copyText = async (text: string, id: string) => {
+    await navigator.clipboard.writeText(text);
+    setCopiedItem(id);
+    setTimeout(() => setCopiedItem((prev) => (prev === id ? null : prev)), 2000);
   };
 
   return (
@@ -213,8 +244,93 @@ export function LandingPage({ onEmailActivity }: LandingPageProps) {
               <SwingingSanta onClick={() => musicBox.toggle()} />
             </div>
 
-            {/* Right Tilted North Pole Post Card */}
+            {/* Right Card Composer */}
             <div id="hero-composer">
+              {myGames.length > 0 && !createdResult && (
+                <div
+                  style={{
+                    background: 'var(--paper)',
+                    color: 'var(--ink)',
+                    borderRadius: '18px',
+                    padding: '14px 16px',
+                    marginBottom: '14px',
+                    boxShadow: '0 14px 30px rgba(0,0,0,0.18)',
+                    border: '1px solid rgba(19,17,17,0.08)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      marginBottom: '8px',
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: '11.5px',
+                        fontWeight: 750,
+                        letterSpacing: '0.08em',
+                        textTransform: 'uppercase',
+                        color: 'var(--red)',
+                      }}
+                    >
+                      Your Active Games ({myGames.length})
+                    </span>
+                    <Link to="/login" style={{ fontSize: '12px', color: 'var(--ink-soft)' }}>
+                      Switch account
+                    </Link>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {myGames.map((g) => (
+                      <div
+                        key={g.code}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '10px',
+                          padding: '8px 10px',
+                          borderRadius: '12px',
+                          background: 'rgba(19,17,17,0.04)',
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: '14px', color: 'var(--ink)' }}>
+                            {g.name}{' '}
+                            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--red)' }}>
+                              {g.code}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '12px', color: 'var(--ink-soft)' }}>
+                            {g.role} · {g.status} · Reveal {g.exchangeDate}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            className="btn btn--ghost"
+                            style={{ padding: '6px 10px', fontSize: '12px' }}
+                            onClick={() => copyText(g.code, `my-${g.code}`)}
+                          >
+                            {copiedItem === `my-${g.code}` ? <Check size={12} /> : <Copy size={12} />}
+                            <span>{copiedItem === `my-${g.code}` ? 'Copied' : 'Code'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn--red"
+                            style={{ padding: '6px 12px', fontSize: '12.5px' }}
+                            onClick={() => navigate(`/game/${g.code}`)}
+                          >
+                            <span>Open</span>
+                            <ArrowRight size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="composer">
                 <WaxSeal className="composer-wax-seal" />
                 <PineSprig className="composer-pine-sprig" />
@@ -276,24 +392,43 @@ export function LandingPage({ onEmailActivity }: LandingPageProps) {
                       {createdResult.name}
                     </h3>
                     <p style={{ margin: '0 0 14px', fontSize: '14.5px', color: 'var(--ink-2)' }}>
-                      Share this invite link with friends or colleagues. Your personal Access PIN is{' '}
-                      <strong>{createdResult.accessPin}</strong>.
+                      Share the game code or live link with your group so they can join right away.
+                      Your personal Access PIN is <strong>{createdResult.accessPin}</strong>.
                     </p>
 
-                    <button
-                      type="button"
-                      onClick={copyInvite}
-                      className={`address-chip ${copied ? 'is-copied' : ''}`}
-                      style={{ width: '100%', justifyContent: 'space-between', marginBottom: '16px' }}
-                    >
-                      <span style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-                        <span className="address-at">#</span>
-                        <span className="address-text">{createdResult.code} · {createdResult.inviteUrl}</span>
-                      </span>
-                      <span className="address-action">
-                        {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? 'Copied' : 'Copy'}
-                      </span>
-                    </button>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
+                      <button
+                        type="button"
+                        onClick={() => copyText(createdResult.code, 'create-code')}
+                        className={`address-chip ${copiedItem === 'create-code' ? 'is-copied' : ''}`}
+                        style={{ width: '100%', justifyContent: 'space-between' }}
+                      >
+                        <span style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                          <span className="address-at">#</span>
+                          <span className="address-text">Code: {createdResult.code}</span>
+                        </span>
+                        <span className="address-action">
+                          {copiedItem === 'create-code' ? <Check size={12} /> : <Copy size={12} />}{' '}
+                          {copiedItem === 'create-code' ? 'Copied Code' : 'Copy Code'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => copyText(createdResult.inviteUrl, 'create-link')}
+                        className={`address-chip ${copiedItem === 'create-link' ? 'is-copied' : ''}`}
+                        style={{ width: '100%', justifyContent: 'space-between' }}
+                      >
+                        <span style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                          <span className="address-at">↗</span>
+                          <span className="address-text">{createdResult.inviteUrl}</span>
+                        </span>
+                        <span className="address-action">
+                          {copiedItem === 'create-link' ? <Check size={12} /> : <Copy size={12} />}{' '}
+                          {copiedItem === 'create-link' ? 'Copied Link' : 'Copy Link'}
+                        </span>
+                      </button>
+                    </div>
 
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
                       <button

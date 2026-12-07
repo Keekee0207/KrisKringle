@@ -27,10 +27,7 @@ export function JoinGamePage({ onEmailActivity }: JoinGamePageProps) {
   const [giftHint, setGiftHint] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [joinError, setJoinError] = useState('');
-  const [joinedInfo, setJoinedInfo] = useState<{
-    name: string;
-    accessPin: string;
-  } | null>(null);
+  const [joinAsAnother, setJoinAsAnother] = useState(false);
 
   useEffect(() => {
     setLoading(true);
@@ -53,9 +50,10 @@ export function JoinGamePage({ onEmailActivity }: JoinGamePageProps) {
     setJoinError('');
     setSubmitting(true);
     try {
-      const res = await api.joinGame(code, { name, email, giftHint });
-      setJoinedInfo({ name: res.participant.name, accessPin: res.accessPin });
+      const targetCode = game?.code || code.trim().toUpperCase();
+      await api.joinGame(targetCode, { name, email, giftHint });
       onEmailActivity();
+      navigate(`/game/${targetCode}`, { replace: true });
     } catch (err) {
       setJoinError(err instanceof Error ? err.message : 'Could not join game.');
     } finally {
@@ -214,30 +212,41 @@ export function JoinGamePage({ onEmailActivity }: JoinGamePageProps) {
                     <div className="composer-date">{game.code}</div>
                   </div>
 
-                  {joinedInfo ? (
+                  {isAuthenticated && !joinAsAnother ? (
                     <div style={{ position: 'relative', zIndex: 2, padding: '10px 0' }}>
                       <div className="pill-badge pill-badge--green" style={{ marginBottom: '12px' }}>
                         <CheckCircle2 size={14} />
-                        <span>Confirmation email sent!</span>
+                        <span>Already signed in</span>
                       </div>
                       <h2 className="display" style={{ margin: '0 0 10px', fontSize: '30px' }}>
-                        Welcome, {joinedInfo.name}!
+                        You&rsquo;re already in {game.name}!
                       </h2>
-                      <p style={{ margin: '0 0 14px', fontSize: '15px', color: 'var(--ink-2)' }}>
-                        You&rsquo;re officially in <strong>{game.name}</strong>. Your personal Access
-                        PIN is <strong style={{ color: 'var(--red)' }}>{joinedInfo.accessPin}</strong>{' '}
-                        (also saved in your welcome email).
+                      <p style={{ margin: '0 0 16px', fontSize: '15px', color: 'var(--ink-2)' }}>
+                        Your browser session is already active for this Secret Santa group. Jump
+                        straight into the game dashboard.
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/game/${game.code}`)}
-                        className="btn btn--red"
-                      >
-                        <span>Enter My Dashboard</span>
-                        <span className="btn-icon">
-                          <ArrowRight size={16} />
-                        </span>
-                      </button>
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '12px' }}>
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/game/${game.code}`)}
+                          className="btn btn--red"
+                        >
+                          <span>Enter Game Dashboard</span>
+                          <span className="btn-icon">
+                            <ArrowRight size={16} />
+                          </span>
+                        </button>
+                        {game.status === 'registration' && (
+                          <button
+                            type="button"
+                            onClick={() => setJoinAsAnother(true)}
+                            className="link-btn"
+                            style={{ fontSize: '13px', color: 'var(--ink-soft)' }}
+                          >
+                            Registering a different person? Switch form
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ) : game.status !== 'registration' ? (
                     <div style={{ position: 'relative', zIndex: 2, padding: '14px 0' }}>
