@@ -1,0 +1,202 @@
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+const DATA_DIR = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : path.resolve(process.cwd(), 'data');
+if (!fs.existsSync(DATA_DIR)) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+const DB_PATH = path.join(DATA_DIR, 'kris-kringle.db');
+export const db = new DatabaseSync(DB_PATH);
+
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA foreign_keys = ON;
+
+  CREATE TABLE IF NOT EXISTS games (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    currency TEXT NOT NULL DEFAULT '$',
+    budget_min INTEGER NOT NULL DEFAULT 10,
+    budget_max INTEGER NOT NULL DEFAULT 30,
+    start_date TEXT NOT NULL,
+    exchange_date TEXT NOT NULL,
+    organizer_name TEXT NOT NULL,
+    organizer_email TEXT NOT NULL,
+    organizer_participates INTEGER NOT NULL DEFAULT 1,
+    organizer_token TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'registration',
+    assigned_at TEXT,
+    exchange_opened_at TEXT,
+    revealed_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS participants (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    gift_hint TEXT NOT NULL DEFAULT '',
+    is_organizer INTEGER NOT NULL DEFAULT 0,
+    access_token TEXT NOT NULL,
+    access_pin TEXT NOT NULL,
+    guessed_santa_id INTEGER REFERENCES participants(id) ON DELETE SET NULL,
+    gift_ready INTEGER NOT NULL DEFAULT 0,
+    gift_opened INTEGER NOT NULL DEFAULT 0,
+    joined_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(game_id, email)
+  );
+
+  CREATE TABLE IF NOT EXISTS assignments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    santa_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+    giftee_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(game_id, santa_id),
+    UNIQUE(game_id, giftee_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    santa_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+    giftee_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+    day_number INTEGER NOT NULL DEFAULT 1,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    clue_hint TEXT NOT NULL DEFAULT '',
+    completed INTEGER NOT NULL DEFAULT 0,
+    completed_at TEXT,
+    giftee_reply TEXT NOT NULL DEFAULT '',
+    replied_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS emails (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_id INTEGER REFERENCES games(id) ON DELETE CASCADE,
+    game_code TEXT NOT NULL DEFAULT '',
+    recipient_email TEXT NOT NULL,
+    recipient_name TEXT NOT NULL DEFAULT '',
+    email_type TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body_text TEXT NOT NULL,
+    body_html TEXT NOT NULL,
+    sender_label TEXT NOT NULL DEFAULT 'Kris Kringle',
+    delivery_status TEXT NOT NULL DEFAULT 'simulated',
+    smtp_message_id TEXT NOT NULL DEFAULT '',
+    is_read INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+
+export interface GameRow {
+  id: number;
+  code: string;
+  name: string;
+  description: string;
+  currency: string;
+  budget_min: number;
+  budget_max: number;
+  start_date: string;
+  exchange_date: string;
+  organizer_name: string;
+  organizer_email: string;
+  organizer_participates: number;
+  organizer_token: string;
+  status: 'registration' | 'assigned' | 'exchange' | 'revealed';
+  assigned_at: string | null;
+  exchange_opened_at: string | null;
+  revealed_at: string | null;
+  created_at: string;
+}
+
+export interface ParticipantRow {
+  id: number;
+  game_id: number;
+  name: string;
+  email: string;
+  gift_hint: string;
+  is_organizer: number;
+  access_token: string;
+  access_pin: string;
+  guessed_santa_id: number | null;
+  gift_ready: number;
+  gift_opened: number;
+  joined_at: string;
+}
+
+export interface AssignmentRow {
+  id: number;
+  game_id: number;
+  santa_id: number;
+  giftee_id: number;
+  created_at: string;
+}
+
+export interface TaskRow {
+  id: number;
+  game_id: number;
+  santa_id: number;
+  giftee_id: number;
+  day_number: number;
+  title: string;
+  message: string;
+  clue_hint: string;
+  completed: number;
+  completed_at: string | null;
+  giftee_reply: string;
+  replied_at: string | null;
+  created_at: string;
+}
+
+export interface EmailRow {
+  id: number;
+  game_id: number | null;
+  game_code: string;
+  recipient_email: string;
+  recipient_name: string;
+  email_type: string;
+  subject: string;
+  body_text: string;
+  body_html: string;
+  sender_label: string;
+  delivery_status: string;
+  smtp_message_id: string;
+  is_read: number;
+  created_at: string;
+}
+
+export function generateGameCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  for (let i = 0; i < 4; i++) {
+    suffix += chars[crypto.randomInt(0, chars.length)];
+  }
+  return `KRIS-${suffix}`;
+}
+
+export function generateToken(): string {
+  return crypto.randomBytes(24).toString('hex');
+}
+
+export function generatePin(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let pin = '';
+  for (let i = 0; i < 6; i++) {
+    pin += chars[crypto.randomInt(0, chars.length)];
+  }
+  return pin;
+}
+
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
