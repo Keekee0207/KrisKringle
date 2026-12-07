@@ -413,8 +413,8 @@ export function LandingPage({ onEmailActivity }: LandingPageProps) {
                         className="ruled-input"
                         placeholder="Min budget"
                         aria-label="Minimum gift budget"
-                        value={budgetMin}
-                        onChange={(e) => setBudgetMin(Number(e.target.value))}
+                        value={budgetMin || ''}
+                        onChange={(e) => setBudgetMin(e.target.value === '' ? 0 : Number(e.target.value))}
                       />
                       <input
                         type="number"
@@ -422,8 +422,8 @@ export function LandingPage({ onEmailActivity }: LandingPageProps) {
                         className="ruled-input"
                         placeholder="Max budget"
                         aria-label="Maximum gift budget"
-                        value={budgetMax}
-                        onChange={(e) => setBudgetMax(Number(e.target.value))}
+                        value={budgetMax || ''}
+                        onChange={(e) => setBudgetMax(e.target.value === '' ? 0 : Number(e.target.value))}
                       />
                     </div>
 
@@ -493,7 +493,7 @@ export function LandingPage({ onEmailActivity }: LandingPageProps) {
                     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
                       <button type="submit" className="btn btn--red" disabled={submitting}>
                         <Mail size={16} />
-                        <span>{submitting ? 'sealing envelope...' : 'create game, secretly'}</span>
+                        <span>{submitting ? 'creating game...' : 'create game, secretly'}</span>
                       </button>
                       <span style={{ fontSize: '12px', color: 'var(--ink-soft)' }}>
                         Instant invite link &amp; game code

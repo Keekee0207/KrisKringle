@@ -1,102 +1,152 @@
-import { DatabaseSync } from 'node:sqlite';
+import { createClient, Client, InValue } from '@libsql/client';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-const DATA_DIR = process.env.DATA_DIR
-  ? path.resolve(process.env.DATA_DIR)
-  : path.resolve(process.cwd(), 'data');
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+let clientInstance: Client | null = null;
+
+export function isTursoConfigured(): boolean {
+  return Boolean(process.env.TURSO_DATABASE_URL && process.env.TURSO_AUTH_TOKEN);
 }
 
-const DB_PATH = path.join(DATA_DIR, 'kris-kringle.db');
-export const db = new DatabaseSync(DB_PATH);
+export function getDbClient(): Client {
+  if (clientInstance) return clientInstance;
 
-db.exec(`
-  PRAGMA journal_mode = WAL;
-  PRAGMA foreign_keys = ON;
+  if (isTursoConfigured()) {
+    clientInstance = createClient({
+      url: process.env.TURSO_DATABASE_URL!,
+      authToken: process.env.TURSO_AUTH_TOKEN!,
+    });
+    return clientInstance;
+  }
 
-  CREATE TABLE IF NOT EXISTS games (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    code TEXT UNIQUE NOT NULL,
-    name TEXT NOT NULL,
-    description TEXT NOT NULL DEFAULT '',
-    currency TEXT NOT NULL DEFAULT '$',
-    budget_min INTEGER NOT NULL DEFAULT 10,
-    budget_max INTEGER NOT NULL DEFAULT 30,
-    start_date TEXT NOT NULL,
-    exchange_date TEXT NOT NULL,
-    organizer_name TEXT NOT NULL,
-    organizer_email TEXT NOT NULL,
-    organizer_participates INTEGER NOT NULL DEFAULT 1,
-    organizer_token TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'registration',
-    assigned_at TEXT,
-    exchange_opened_at TEXT,
-    revealed_at TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  const dataDir = process.env.DATA_DIR
+    ? path.resolve(process.env.DATA_DIR)
+    : path.resolve(process.cwd(), 'data');
+  if (!fs.existsSync(dataDir)) {
+    fs.mkdirSync(dataDir, { recursive: true });
+  }
+  const dbPath = path.join(dataDir, 'kris-kringle.db');
+  const fileUrl = `file:${dbPath.replace(/\\/g, '/')}`;
+  clientInstance = createClient({ url: fileUrl });
+  return clientInstance;
+}
+
+export async function initDb(): Promise<void> {
+  const client = getDbClient();
+  const statements = [
+    `PRAGMA foreign_keys = ON`,
+    `CREATE TABLE IF NOT EXISTS games (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT UNIQUE NOT NULL,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      currency TEXT NOT NULL DEFAULT '$',
+      budget_min INTEGER NOT NULL DEFAULT 10,
+      budget_max INTEGER NOT NULL DEFAULT 30,
+      start_date TEXT NOT NULL,
+      exchange_date TEXT NOT NULL,
+      organizer_name TEXT NOT NULL,
+      organizer_email TEXT NOT NULL,
+      organizer_participates INTEGER NOT NULL DEFAULT 1,
+      organizer_token TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'registration',
+      assigned_at TEXT,
+      exchange_opened_at TEXT,
+      revealed_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE TABLE IF NOT EXISTS participants (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL,
+      gift_hint TEXT NOT NULL DEFAULT '',
+      is_organizer INTEGER NOT NULL DEFAULT 0,
+      access_token TEXT NOT NULL,
+      access_pin TEXT NOT NULL,
+      guessed_santa_id INTEGER REFERENCES participants(id) ON DELETE SET NULL,
+      gift_ready INTEGER NOT NULL DEFAULT 0,
+      gift_opened INTEGER NOT NULL DEFAULT 0,
+      joined_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(game_id, email)
+    )`,
+    `CREATE TABLE IF NOT EXISTS assignments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      santa_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+      giftee_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(game_id, santa_id),
+      UNIQUE(game_id, giftee_id)
+    )`,
+    `CREATE TABLE IF NOT EXISTS tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      santa_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+      giftee_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+      day_number INTEGER NOT NULL DEFAULT 1,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      clue_hint TEXT NOT NULL DEFAULT '',
+      completed INTEGER NOT NULL DEFAULT 0,
+      completed_at TEXT,
+      giftee_reply TEXT NOT NULL DEFAULT '',
+      replied_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE TABLE IF NOT EXISTS emails (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      game_id INTEGER REFERENCES games(id) ON DELETE CASCADE,
+      game_code TEXT NOT NULL DEFAULT '',
+      recipient_email TEXT NOT NULL,
+      recipient_name TEXT NOT NULL DEFAULT '',
+      email_type TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      body_text TEXT NOT NULL,
+      body_html TEXT NOT NULL,
+      sender_label TEXT NOT NULL DEFAULT 'Kris Kringle',
+      delivery_status TEXT NOT NULL DEFAULT 'simulated',
+      smtp_message_id TEXT NOT NULL DEFAULT '',
+      is_read INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+  ];
+
+  for (const sql of statements) {
+    await client.execute(sql);
+  }
+}
+
+export async function queryAll<T>(sql: string, args: InValue[] = []): Promise<T[]> {
+  const res = await getDbClient().execute({ sql, args });
+  return res.rows as unknown as T[];
+}
+
+export async function queryOne<T>(sql: string, args: InValue[] = []): Promise<T | undefined> {
+  const res = await getDbClient().execute({ sql, args });
+  return (res.rows[0] as unknown as T) ?? undefined;
+}
+
+export async function executeSql(
+  sql: string,
+  args: InValue[] = []
+): Promise<{ lastInsertRowid: number; rowsAffected: number }> {
+  const res = await getDbClient().execute({ sql, args });
+  return {
+    lastInsertRowid: Number(res.lastInsertRowid ?? 0),
+    rowsAffected: res.rowsAffected,
+  };
+}
+
+export async function executeBatch(
+  statements: Array<{ sql: string; args?: InValue[] }>
+): Promise<void> {
+  await getDbClient().batch(
+    statements.map((s) => ({ sql: s.sql, args: s.args ?? [] })),
+    'write'
   );
-
-  CREATE TABLE IF NOT EXISTS participants (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
-    name TEXT NOT NULL,
-    email TEXT NOT NULL,
-    gift_hint TEXT NOT NULL DEFAULT '',
-    is_organizer INTEGER NOT NULL DEFAULT 0,
-    access_token TEXT NOT NULL,
-    access_pin TEXT NOT NULL,
-    guessed_santa_id INTEGER REFERENCES participants(id) ON DELETE SET NULL,
-    gift_ready INTEGER NOT NULL DEFAULT 0,
-    gift_opened INTEGER NOT NULL DEFAULT 0,
-    joined_at TEXT NOT NULL DEFAULT (datetime('now')),
-    UNIQUE(game_id, email)
-  );
-
-  CREATE TABLE IF NOT EXISTS assignments (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
-    santa_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
-    giftee_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    UNIQUE(game_id, santa_id),
-    UNIQUE(game_id, giftee_id)
-  );
-
-  CREATE TABLE IF NOT EXISTS tasks (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
-    santa_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
-    giftee_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
-    day_number INTEGER NOT NULL DEFAULT 1,
-    title TEXT NOT NULL,
-    message TEXT NOT NULL,
-    clue_hint TEXT NOT NULL DEFAULT '',
-    completed INTEGER NOT NULL DEFAULT 0,
-    completed_at TEXT,
-    giftee_reply TEXT NOT NULL DEFAULT '',
-    replied_at TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-
-  CREATE TABLE IF NOT EXISTS emails (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    game_id INTEGER REFERENCES games(id) ON DELETE CASCADE,
-    game_code TEXT NOT NULL DEFAULT '',
-    recipient_email TEXT NOT NULL,
-    recipient_name TEXT NOT NULL DEFAULT '',
-    email_type TEXT NOT NULL,
-    subject TEXT NOT NULL,
-    body_text TEXT NOT NULL,
-    body_html TEXT NOT NULL,
-    sender_label TEXT NOT NULL DEFAULT 'Kris Kringle',
-    delivery_status TEXT NOT NULL DEFAULT 'simulated',
-    smtp_message_id TEXT NOT NULL DEFAULT '',
-    is_read INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-`);
+}
 
 export interface GameRow {
   id: number;

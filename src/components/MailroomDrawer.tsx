@@ -314,7 +314,13 @@ export function MailroomDrawer({ open, onClose, defaultGameCode = '', defaultEma
                     )}
                     <span className="pill-badge pill-badge--ink">
                       <CheckCircle2 size={12} />
-                      {selected.deliveryStatus === 'sent' ? 'Sent via SMTP' : 'Logged in Mailroom'}
+                      {selected.deliveryStatus === 'sent'
+                        ? 'Delivered to Inbox'
+                        : selected.deliveryStatus === 'queued'
+                        ? 'Sending...'
+                        : selected.deliveryStatus === 'failed'
+                        ? 'SMTP Blocked / Saved in Mailroom'
+                        : 'Saved in Mailroom'}
                     </span>
                   </div>
                 </div>

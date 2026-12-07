@@ -1,5 +1,5 @@
 import nodemailer from 'nodemailer';
-import { db, EmailRow, GameRow } from './db.ts';
+import { executeSql, queryOne, EmailRow, GameRow } from './db.ts';
 
 export type EmailType =
   | 'JOIN_CONFIRMATION'
@@ -26,21 +26,48 @@ interface SendEmailInput {
   senderLabel?: string;
 }
 
-export function isSmtpConfigured(): boolean {
-  return Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+export function isBrevoConfigured(): boolean {
+  return Boolean(process.env.BREVO_API_KEY && (process.env.SMTP_USER || process.env.SMTP_FROM));
 }
 
-function getTransporter() {
-  if (!isSmtpConfigured()) return null;
-  return nodemailer.createTransport({
+export function isResendConfigured(): boolean {
+  return Boolean(process.env.RESEND_API_KEY);
+}
+
+export function isSmtpConfigured(): boolean {
+  return (
+    isBrevoConfigured() ||
+    isResendConfigured() ||
+    Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS)
+  );
+}
+
+let cachedTransporter: nodemailer.Transporter | null = null;
+let cachedTransporterKey = '';
+
+function getTransporter(): nodemailer.Transporter | null {
+  if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
+    return null;
+  }
+  const key = `${process.env.SMTP_HOST}:${process.env.SMTP_PORT}:${process.env.SMTP_USER}`;
+  if (cachedTransporter && cachedTransporterKey === key) {
+    return cachedTransporter;
+  }
+  cachedTransporterKey = key;
+  cachedTransporter = nodemailer.createTransport({
     host: process.env.SMTP_HOST,
     port: Number(process.env.SMTP_PORT || 587),
     secure: process.env.SMTP_SECURE === 'true',
+    pool: true,
+    connectionTimeout: 7000,
+    greetingTimeout: 7000,
+    socketTimeout: 10000,
     auth: {
       user: process.env.SMTP_USER,
       pass: process.env.SMTP_PASS,
     },
   });
+  return cachedTransporter;
 }
 
 function escapeHtml(value: string): string {
@@ -52,7 +79,7 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;');
 }
 
-function buildNorthPoleHtml(input: SendEmailInput): string {
+function buildEmailHtml(input: SendEmailInput): string {
   const paragraphsHtml = input.bodyParagraphs
     .map(
       (p) =>
@@ -102,6 +129,110 @@ function buildNorthPoleHtml(input: SendEmailInput): string {
 </html>`;
 }
 
+function parseFromAddress(senderLabel: string): { name: string; email: string } {
+  const raw = process.env.SMTP_FROM || '';
+  const match = raw.match(/^(?:"?([^"<]+)"?\s*)?<([^>]+)>$/);
+  if (match) {
+    return { name: (match[1] || senderLabel).trim(), email: match[2].trim() };
+  }
+  if (raw.includes('@')) {
+    return { name: `Kris Kringle · ${senderLabel}`, email: raw.trim() };
+  }
+  return {
+    name: `Kris Kringle · ${senderLabel}`,
+    email: process.env.SMTP_USER || 'onboarding@resend.dev',
+  };
+}
+
+async function deliverInBackground(
+  emailRowId: number,
+  input: SendEmailInput,
+  bodyText: string,
+  bodyHtml: string,
+  senderLabel: string
+) {
+  let deliveryStatus = 'simulated';
+  let smtpMessageId = '';
+
+  try {
+    // 1. Prefer HTTPS APIs (Brevo / Resend) because free hosts like Render block outbound SMTP ports 587/465
+    if (isBrevoConfigured()) {
+      const from = parseFromAddress(senderLabel);
+      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': process.env.BREVO_API_KEY!,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          sender: { name: from.name, email: from.email },
+          to: [{ email: input.recipientEmail, name: input.recipientName }],
+          subject: input.subject,
+          htmlContent: bodyHtml,
+          textContent: bodyText,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      const data = (await res.json().catch(() => ({}))) as { messageId?: string };
+      if (res.ok) {
+        deliveryStatus = 'sent';
+        smtpMessageId = data.messageId || 'brevo';
+      } else {
+        console.error('[emailService] Brevo API failed:', res.status, data);
+        deliveryStatus = 'failed';
+      }
+    } else if (isResendConfigured()) {
+      const from = parseFromAddress(senderLabel);
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${process.env.RESEND_API_KEY!}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: `${from.name} <${from.email}>`,
+          to: [input.recipientEmail],
+          subject: input.subject,
+          html: bodyHtml,
+          text: bodyText,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      const data = (await res.json().catch(() => ({}))) as { id?: string };
+      if (res.ok) {
+        deliveryStatus = 'sent';
+        smtpMessageId = data.id || 'resend';
+      } else {
+        console.error('[emailService] Resend API failed:', res.status, data);
+        deliveryStatus = 'failed';
+      }
+    } else {
+      const transporter = getTransporter();
+      if (transporter) {
+        const info = await transporter.sendMail({
+          from: process.env.SMTP_FROM || `"Kris Kringle · ${senderLabel}" <${process.env.SMTP_USER}>`,
+          to: `"${input.recipientName}" <${input.recipientEmail}>`,
+          subject: input.subject,
+          text: bodyText,
+          html: bodyHtml,
+        });
+        deliveryStatus = 'sent';
+        smtpMessageId = info.messageId || '';
+      }
+    }
+  } catch (err) {
+    console.error('[emailService] Email delivery failed/timed out, kept in Mailroom:', err);
+    deliveryStatus = 'failed';
+  }
+
+  if (deliveryStatus !== 'simulated') {
+    await executeSql(
+      'UPDATE emails SET delivery_status = ?, smtp_message_id = ? WHERE id = ?',
+      [deliveryStatus, smtpMessageId, emailRowId]
+    ).catch((e) => console.error('[emailService] Status update error:', e));
+  }
+}
+
 export async function sendAndLogEmail(input: SendEmailInput): Promise<EmailRow> {
   const senderLabel = input.senderLabel || 'Kris Kringle';
   const bodyText = [
@@ -118,52 +249,39 @@ export async function sendAndLogEmail(input: SendEmailInput): Promise<EmailRow> 
     .filter((line, i, arr) => !(line === '' && arr[i - 1] === ''))
     .join('\n');
 
-  const bodyHtml = buildNorthPoleHtml(input);
-  let deliveryStatus = 'simulated';
-  let smtpMessageId = '';
+  const bodyHtml = buildEmailHtml(input);
+  const initialStatus = isSmtpConfigured() ? 'queued' : 'simulated';
 
-  const transporter = getTransporter();
-  if (transporter) {
-    try {
-      const info = await transporter.sendMail({
-        from: process.env.SMTP_FROM || `"Kris Kringle · ${senderLabel}" <${process.env.SMTP_USER}>`,
-        to: `"${input.recipientName}" <${input.recipientEmail}>`,
-        subject: input.subject,
-        text: bodyText,
-        html: bodyHtml,
-      });
-      deliveryStatus = 'sent';
-      smtpMessageId = info.messageId || '';
-    } catch (err) {
-      console.error('[emailService] SMTP send failed, logged to Mailroom:', err);
-      deliveryStatus = 'failed';
-    }
-  }
-
-  const stmt = db.prepare(`
-    INSERT INTO emails (
+  const result = await executeSql(
+    `INSERT INTO emails (
       game_id, game_code, recipient_email, recipient_name, email_type,
       subject, body_text, body_html, sender_label, delivery_status, smtp_message_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const result = stmt.run(
-    input.gameId ?? null,
-    input.gameCode || '',
-    input.recipientEmail.toLowerCase(),
-    input.recipientName,
-    input.emailType,
-    input.subject,
-    bodyText,
-    bodyHtml,
-    senderLabel,
-    deliveryStatus,
-    smtpMessageId
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      input.gameId ?? null,
+      input.gameCode || '',
+      input.recipientEmail.toLowerCase(),
+      input.recipientName,
+      input.emailType,
+      input.subject,
+      bodyText,
+      bodyHtml,
+      senderLabel,
+      initialStatus,
+      '',
+    ]
   );
 
-  return db
-    .prepare('SELECT * FROM emails WHERE id = ?')
-    .get(Number(result.lastInsertRowid)) as unknown as EmailRow;
+  const rowId = result.lastInsertRowid;
+
+  // Dispatch external email asynchronously so API responses return immediately!
+  if (isSmtpConfigured()) {
+    setImmediate(() => {
+      void deliverInBackground(rowId, input, bodyText, bodyHtml, senderLabel);
+    });
+  }
+
+  return (await queryOne<EmailRow>('SELECT * FROM emails WHERE id = ?', [rowId])) as EmailRow;
 }
 
 export function getAppBaseUrl(): string {
