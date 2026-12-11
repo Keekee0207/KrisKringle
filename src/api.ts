@@ -195,7 +195,11 @@ export const api = {
     if (params?.email) qs.set('email', params.email);
     if (params?.gameCode) qs.set('gameCode', params.gameCode);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return request<{ smtpConfigured: boolean; emails: EmailItem[] }>(`/api/emails${suffix}`);
+    return request<{
+      smtpConfigured: boolean;
+      emailTransport?: 'brevo' | 'resend' | 'smtp' | 'none';
+      emails: EmailItem[];
+    }>(`/api/emails${suffix}`);
   },
 
   markEmailRead: (id: number) =>

@@ -102,6 +102,10 @@ export function LandingPage({
     if (authUser) {
       setCreatorName(authUser.name);
       setCreatorEmail(authUser.email);
+    } else {
+      setCreatorName('');
+      setCreatorEmail('');
+      setCreatedResult(null);
     }
   }, [authUser]);
 

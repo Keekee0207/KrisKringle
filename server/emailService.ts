@@ -34,12 +34,15 @@ export function isResendConfigured(): boolean {
   return Boolean(process.env.RESEND_API_KEY);
 }
 
+export function getEmailTransportName(): 'brevo' | 'resend' | 'smtp' | 'none' {
+  if (isBrevoConfigured()) return 'brevo';
+  if (isResendConfigured()) return 'resend';
+  if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) return 'smtp';
+  return 'none';
+}
+
 export function isSmtpConfigured(): boolean {
-  return (
-    isBrevoConfigured() ||
-    isResendConfigured() ||
-    Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS)
-  );
+  return getEmailTransportName() !== 'none';
 }
 
 let cachedTransporter: nodemailer.Transporter | null = null;
@@ -130,18 +133,21 @@ function buildEmailHtml(input: SendEmailInput): string {
 }
 
 function parseFromAddress(senderLabel: string): { name: string; email: string } {
-  const raw = process.env.SMTP_FROM || '';
-  const match = raw.match(/^(?:"?([^"<]+)"?\s*)?<([^>]+)>$/);
-  if (match) {
-    return { name: (match[1] || senderLabel).trim(), email: match[2].trim() };
-  }
-  if (raw.includes('@')) {
-    return { name: `Kris Kringle · ${senderLabel}`, email: raw.trim() };
-  }
-  return {
-    name: `Kris Kringle · ${senderLabel}`,
-    email: process.env.SMTP_USER || 'onboarding@resend.dev',
-  };
+  const raw = (process.env.SMTP_FROM || '').trim();
+  const match = raw.match(/^(?:.*?)<([^>]+)>$/);
+  const email = match
+    ? match[1].trim()
+    : raw.includes('@')
+      ? raw
+      : (process.env.SMTP_USER || 'onboarding@resend.dev').trim();
+
+  // Always keep sender display name anonymous (never expose personal names from SMTP_FROM)
+  const displayName =
+    senderLabel && senderLabel !== 'Kris Kringle'
+      ? `Kris Kringle · ${senderLabel}`
+      : 'Kris Kringle · Secret Santa';
+
+  return { name: displayName, email };
 }
 
 async function deliverInBackground(
@@ -212,8 +218,9 @@ async function deliverInBackground(
     } else {
       const transporter = getTransporter();
       if (transporter) {
+        const from = parseFromAddress(senderLabel);
         const info = await transporter.sendMail({
-          from: process.env.SMTP_FROM || `"Kris Kringle · ${senderLabel}" <${process.env.SMTP_USER}>`,
+          from: `"${from.name}" <${from.email}>`,
           to: `"${input.recipientName}" <${input.recipientEmail}>`,
           subject: input.subject,
           text: bodyText,
@@ -231,8 +238,8 @@ async function deliverInBackground(
 
   if (deliveryStatus !== 'simulated') {
     await executeSql(
-      'UPDATE emails SET delivery_status = ?, smtp_message_id = ? WHERE id = ?',
-      [deliveryStatus, smtpMessageId, emailRowId]
+      'UPDATE emails SET delivery_status = ?, smtp_message_id = ?, delivery_error = ? WHERE id = ?',
+      [deliveryStatus, smtpMessageId, deliveryError || '', emailRowId]
     ).catch((e) => console.error('[emailService] Status update error:', e));
   }
 

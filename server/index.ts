@@ -27,7 +27,14 @@ import {
   verifyPassword,
 } from './db.ts';
 import { generateDerangement } from './secretSanta.ts';
-import { sendAndLogEmail, isSmtpConfigured, getAppBaseUrl, formatBudget } from './emailService.ts';
+import {
+  sendAndLogEmail,
+  isSmtpConfigured,
+  getEmailTransportName,
+  getAppBaseUrl,
+  formatBudget,
+} from './emailService.ts';
+import { runMorningTaskReminders } from './reminders.ts';
 import {
   getGoogleClientId,
   isGoogleAuthConfigured,
@@ -82,24 +89,24 @@ function getBaseUrlForRequest(req: Request): string {
   return lastObservedBaseUrl || getAppBaseUrl();
 }
 
-function writeSessionMap(req: Request, res: Response, map: SessionMap, activeEmail?: string) {
+function getCookieOptions(req: Request, maxAge?: number) {
   const protoHeader = req.get('x-forwarded-proto')?.split(',')[0]?.trim();
   const isHttps = req.secure || protoHeader === 'https';
-  res.cookie('kk_sessions', JSON.stringify(map), {
+  return {
     httpOnly: true,
     signed: true,
-    sameSite: 'lax',
+    sameSite: 'lax' as const,
     secure: isHttps,
-    maxAge: 1000 * 60 * 60 * 24 * 60, // 60 days
-  });
+    path: '/',
+    ...(maxAge !== undefined ? { maxAge } : {}),
+  };
+}
+
+function writeSessionMap(req: Request, res: Response, map: SessionMap, activeEmail?: string) {
+  const opts = getCookieOptions(req, 1000 * 60 * 60 * 24 * 60);
+  res.cookie('kk_sessions', JSON.stringify(map), opts);
   if (activeEmail) {
-    res.cookie('kk_email', activeEmail, {
-      httpOnly: true,
-      signed: true,
-      sameSite: 'lax',
-      secure: isHttps,
-      maxAge: 1000 * 60 * 60 * 24 * 60,
-    });
+    res.cookie('kk_email', activeEmail, opts);
   }
 }
 
@@ -121,15 +128,7 @@ function readUserSession(req: Request): GoogleUserProfile | null {
 }
 
 function writeUserSession(req: Request, res: Response, user: GoogleUserProfile) {
-  const protoHeader = req.get('x-forwarded-proto')?.split(',')[0]?.trim();
-  const isHttps = req.secure || protoHeader === 'https';
-  const cookieOpts = {
-    httpOnly: true,
-    signed: true,
-    sameSite: 'lax' as const,
-    secure: isHttps,
-    maxAge: 1000 * 60 * 60 * 24 * 60, // 60 days
-  };
+  const cookieOpts = getCookieOptions(req, 1000 * 60 * 60 * 24 * 60);
   res.cookie('kk_user', JSON.stringify(user), cookieOpts);
   res.cookie('kk_email', user.email, cookieOpts);
 }
@@ -234,6 +233,7 @@ app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     smtpConfigured: isSmtpConfigured(),
+    emailTransport: getEmailTransportName(),
     tursoConfigured: isTursoConfigured(),
     googleConfigured: isGoogleAuthConfigured(),
     now: new Date().toISOString(),
@@ -370,10 +370,11 @@ app.post('/api/auth/signin', async (req, res) => {
   }
 });
 
-app.post('/api/auth/logout', (_req, res) => {
-  res.clearCookie('kk_user');
-  res.clearCookie('kk_email');
-  res.clearCookie('kk_sessions');
+app.post('/api/auth/logout', (req, res) => {
+  const clearOpts = getCookieOptions(req);
+  res.clearCookie('kk_user', clearOpts);
+  res.clearCookie('kk_email', clearOpts);
+  res.clearCookie('kk_sessions', clearOpts);
   res.json({ ok: true });
 });
 
@@ -1523,18 +1524,29 @@ app.post('/api/games/:code/reminders', async (req, res) => {
           recipientEmail: p.email,
           recipientName: p.name,
           emailType: 'TASK_REMINDER',
-          subject: `[${game.code}] Secret Santa Reminder: Send today's Kris Kringle task!`,
-          heading: `Your assigned Mortal is waiting for a task!`,
-          preheader: `Send today's anonymous challenge for "${game.name}".`,
+          subject: giftee
+            ? `[${game.code}] Reminder: Assign today's task to ${giftee.name}!`
+            : `[${game.code}] Secret Santa Reminder: Assign today's task!`,
+          heading: giftee
+            ? `Time to assign today's task to ${giftee.name}`
+            : `Your Secret Giftee is waiting for a task!`,
+          preheader: `Click Assign Task to open your dashboard and send an anonymous task.`,
           bodyParagraphs: [
-            `Hi ${p.name}, a quick reminder that you haven't sent a daily mystery task yet today in "${game.name}".`,
+            `Hi ${p.name}, a quick reminder that you haven't assigned today's mystery task yet in "${game.name}".`,
             giftee
-              ? `Brighten ${giftee.name}'s inbox with a quick fun challenge, kind note, or hint!`
+              ? `Click "Assign Task" below to go to your dashboard and send a task or clue to ${giftee.name} anonymously.`
               : `Hop onto your dashboard and send a quick fun challenge!`,
             `Final gift exchange is on ${game.exchange_date} (Budget: ${formatBudget(game)}).`,
           ],
-          ctaLabel: 'Send Today’s Task',
-          ctaUrl: `${baseUrl}/game/${game.code}?token=${p.access_token}`,
+          highlightBox: giftee
+            ? {
+                label: 'ASSIGN TODAY’S TASK TO',
+                value: giftee.name,
+                subtext: giftee.gift_hint ? `Wishlist hint: ${giftee.gift_hint}` : undefined,
+              }
+            : undefined,
+          ctaLabel: 'Assign Task',
+          ctaUrl: `${baseUrl}/game/${game.code}?token=${p.access_token}&tab=mission`,
           senderLabel: 'Kris Kringle',
         });
       })
@@ -1761,6 +1773,7 @@ app.get('/api/emails', async (req, res) => {
     const rows = await queryAll<EmailRow>(query, params);
     res.json({
       smtpConfigured: isSmtpConfigured(),
+      emailTransport: getEmailTransportName(),
       emails: rows.map((r) => ({
         id: Number(r.id),
         gameCode: r.game_code,
@@ -1772,6 +1785,7 @@ app.get('/api/emails', async (req, res) => {
         bodyHtml: r.body_html,
         senderLabel: r.sender_label,
         deliveryStatus: r.delivery_status,
+        deliveryError: r.delivery_error || '',
         isRead: Boolean(r.is_read),
         createdAt: r.created_at,
       })),
@@ -1801,23 +1815,31 @@ if (fs.existsSync(distDir)) {
   });
 }
 
+async function runScheduledJobs() {
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    const dueGames = await queryAll<GameRow>(
+      "SELECT * FROM games WHERE status = 'assigned' AND exchange_date <= ?",
+      [today]
+    );
+    for (const g of dueGames) {
+      await openExchangePhase(g);
+    }
+    await runMorningTaskReminders({
+      baseUrl: lastObservedBaseUrl || getAppBaseUrl(),
+    });
+  } catch (err) {
+    console.error('[scheduler] error:', err);
+  }
+}
+
 async function startServer() {
   await initDb();
+  void runScheduledJobs();
 
-  // Scheduled check every 60 seconds: auto-open exchange phase if exchange_date has arrived
-  setInterval(async () => {
-    try {
-      const today = new Date().toISOString().slice(0, 10);
-      const dueGames = await queryAll<GameRow>(
-        "SELECT * FROM games WHERE status = 'assigned' AND exchange_date <= ?",
-        [today]
-      );
-      for (const g of dueGames) {
-        await openExchangePhase(g);
-      }
-    } catch (err) {
-      console.error('[scheduler] error:', err);
-    }
+  // Scheduled check every 60 seconds: exchange opening & daily morning task reminders
+  setInterval(() => {
+    void runScheduledJobs();
   }, 60_000);
 
   app.listen(PORT, () => {

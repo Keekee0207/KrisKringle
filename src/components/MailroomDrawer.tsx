@@ -23,6 +23,7 @@ const TYPE_LABELS: Record<string, { label: string; color: string }> = {
 export function MailroomDrawer({ open, onClose, defaultGameCode = '', defaultEmail = '' }: MailroomDrawerProps) {
   const [emails, setEmails] = useState<EmailItem[]>([]);
   const [smtpConfigured, setSmtpConfigured] = useState(false);
+  const [emailTransport, setEmailTransport] = useState<'brevo' | 'resend' | 'smtp' | 'none'>('none');
   const [loading, setLoading] = useState(false);
   const [emailFilter, setEmailFilter] = useState(defaultEmail);
   const [codeFilter, setCodeFilter] = useState(defaultGameCode);
@@ -43,8 +44,11 @@ export function MailroomDrawer({ open, onClose, defaultGameCode = '', defaultEma
       });
       setEmails(res.emails);
       setSmtpConfigured(res.smtpConfigured);
-      if (res.emails.length > 0 && !selected) {
-        setSelected(res.emails[0]);
+      setEmailTransport(res.emailTransport || (res.smtpConfigured ? 'smtp' : 'none'));
+      if (res.emails.length > 0) {
+        setSelected((prev) =>
+          prev ? res.emails.find((e) => e.id === prev.id) || res.emails[0] : res.emails[0]
+        );
       }
     } catch (err) {
       console.error(err);
@@ -122,7 +126,13 @@ export function MailroomDrawer({ open, onClose, defaultGameCode = '', defaultEma
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <span className={`pill-badge ${smtpConfigured ? 'pill-badge--green' : 'pill-badge--gold'}`}>
-              {smtpConfigured ? 'SMTP Live Active' : 'Built-in Mailroom Preview'}
+              {emailTransport === 'brevo'
+                ? 'Brevo HTTPS Active'
+                : emailTransport === 'resend'
+                  ? 'Resend HTTPS Active'
+                  : emailTransport === 'smtp'
+                    ? 'SMTP Configured'
+                    : 'Built-in Mailroom Preview'}
             </span>
             <button
               type="button"
@@ -319,11 +329,29 @@ export function MailroomDrawer({ open, onClose, defaultGameCode = '', defaultEma
                         : selected.deliveryStatus === 'queued'
                         ? 'Sending...'
                         : selected.deliveryStatus === 'failed'
-                        ? 'SMTP Blocked / Saved in Mailroom'
+                        ? 'Delivery Failed'
                         : 'Saved in Mailroom'}
                     </span>
                   </div>
                 </div>
+
+                {selected.deliveryStatus === 'failed' && (
+                  <div
+                    style={{
+                      marginBottom: '12px',
+                      padding: '10px 14px',
+                      borderRadius: '12px',
+                      background: 'rgba(201, 4, 25, 0.08)',
+                      border: '1px solid rgba(201, 4, 25, 0.25)',
+                      color: '#8f0413',
+                      fontSize: '13px',
+                    }}
+                  >
+                    <strong>Email failed to reach real inbox:</strong>{' '}
+                    {selected.deliveryError ||
+                      'Outbound SMTP (ports 587/465) is often blocked on free hosts like Render. Add BREVO_API_KEY + SMTP_FROM for reliable HTTPS email delivery.'}
+                  </div>
+                )}
 
                 {/* Rendered Kris Kringle email preview */}
                 <div
@@ -341,9 +369,9 @@ export function MailroomDrawer({ open, onClose, defaultGameCode = '', defaultEma
                   />
                 </div>
 
-                {/* Extract magic link if present for 1-click local testing */}
+                {/* Extract magic link if present for 1-click testing */}
                 {(() => {
-                  const match = selected.bodyText.match(/https?:\/\/[^\s]+\/game\/[A-Z0-9-]+\?token=[a-f0-9]+/i);
+                  const match = selected.bodyText.match(/https?:\/\/[^\s]+\/game\/[A-Z0-9-]+[^\s]*/i);
                   if (!match) return null;
                   const url = new URL(match[0]);
                   const relativePath = `${url.pathname}${url.search}`;

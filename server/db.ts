@@ -108,6 +108,7 @@ export async function initDb(): Promise<void> {
       sender_label TEXT NOT NULL DEFAULT 'Kris Kringle',
       delivery_status TEXT NOT NULL DEFAULT 'simulated',
       smtp_message_id TEXT NOT NULL DEFAULT '',
+      delivery_error TEXT NOT NULL DEFAULT '',
       is_read INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`,
@@ -118,10 +119,25 @@ export async function initDb(): Promise<void> {
       password_hash TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`,
+    `CREATE TABLE IF NOT EXISTS morning_reminders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      santa_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+      reminder_date TEXT NOT NULL,
+      sent_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(game_id, santa_id, reminder_date)
+    )`,
   ];
 
   for (const sql of statements) {
     await client.execute(sql);
+  }
+
+  // Safe migration for existing DBs created before delivery_error column existed
+  try {
+    await client.execute("ALTER TABLE emails ADD COLUMN delivery_error TEXT NOT NULL DEFAULT ''");
+  } catch {
+    // Column already exists
   }
 }
 
@@ -228,6 +244,7 @@ export interface EmailRow {
   sender_label: string;
   delivery_status: string;
   smtp_message_id: string;
+  delivery_error?: string;
   is_read: number;
   created_at: string;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { api } from './api';
 import { AuthUser } from './types';
 import { Snowfall } from './components/Snowfall';
@@ -14,6 +14,7 @@ import { DashboardPage } from './pages/DashboardPage';
 
 function AppShell() {
   const location = useLocation();
+  const navigate = useNavigate();
   const [mailOpen, setMailOpen] = useState(false);
   const [mailFilter, setMailFilter] = useState<{ gameCode?: string; email?: string }>({});
   const [unreadCount, setUnreadCount] = useState(0);
@@ -41,6 +42,9 @@ function AppShell() {
     await api.logout().catch(() => {});
     setAuthUser(null);
     refreshUnread();
+    if (location.pathname.startsWith('/game/') || location.search.includes('token=')) {
+      navigate('/', { replace: true });
+    }
   };
 
   const refreshUnread = () => {
@@ -129,6 +133,7 @@ function AppShell() {
             <DashboardPage
               onEmailActivity={refreshUnread}
               onOpenMailroom={(opts) => openMailroom(opts)}
+              authUser={authUser}
             />
           }
         />

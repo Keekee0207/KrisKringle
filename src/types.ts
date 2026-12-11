@@ -123,6 +123,7 @@ export interface EmailItem {
   bodyHtml: string;
   senderLabel: string;
   deliveryStatus: string;
+  deliveryError?: string;
   isRead: boolean;
   createdAt: string;
 }

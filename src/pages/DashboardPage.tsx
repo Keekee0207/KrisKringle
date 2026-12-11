@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   Bell,
@@ -19,7 +19,7 @@ import {
   Users,
 } from 'lucide-react';
 import { api } from '../api';
-import { DashboardPayload } from '../types';
+import { AuthUser, DashboardPayload } from '../types';
 import { FairyLights } from '../components/FairyLights';
 import { DotCountdown } from '../components/DotCountdown';
 import { SnowbankDivider } from '../components/SnowbankDivider';
@@ -29,6 +29,7 @@ import { DecoratedTree, DeliveringSanta, JumpingSanta, SecretSantaShh } from '..
 interface DashboardPageProps {
   onEmailActivity: () => void;
   onOpenMailroom: (opts?: { gameCode?: string; email?: string }) => void;
+  authUser?: AuthUser | null;
 }
 
 const CHALLENGE_PRESETS = [
@@ -54,10 +55,11 @@ const CHALLENGE_PRESETS = [
   },
 ];
 
-export function DashboardPage({ onEmailActivity, onOpenMailroom }: DashboardPageProps) {
+export function DashboardPage({ onEmailActivity, onOpenMailroom, authUser = null }: DashboardPageProps) {
   const { code = '' } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const tokenParam = searchParams.get('token');
+  const prevAuthRef = useRef<AuthUser | null>(authUser);
 
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -125,11 +127,19 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom }: DashboardPage
       setCfgStart(payload.game.startDate);
       setCfgExchange(payload.game.exchangeDate);
 
+      const requestedTab = searchParams.get('tab');
       if (overrideToken) {
         searchParams.delete('token');
         setSearchParams(searchParams, { replace: true });
       }
-      if (!payload.me && payload.isOrganizer) {
+      if (
+        requestedTab === 'mission' ||
+        requestedTab === 'mystery' ||
+        requestedTab === 'reveal' ||
+        requestedTab === 'organizer'
+      ) {
+        setTab(requestedTab);
+      } else if (!payload.me && payload.isOrganizer) {
         setTab('organizer');
       } else if (payload.game.status === 'revealed') {
         setTab('reveal');
@@ -149,6 +159,14 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom }: DashboardPage
   useEffect(() => {
     void loadDashboard(tokenParam);
   }, [code]);
+
+  useEffect(() => {
+    if (prevAuthRef.current && !authUser) {
+      setData(null);
+      setAuthRequired(true);
+    }
+    prevAuthRef.current = authUser;
+  }, [authUser]);
 
   const handleInlineLogin = async (e: FormEvent) => {
     e.preventDefault();
