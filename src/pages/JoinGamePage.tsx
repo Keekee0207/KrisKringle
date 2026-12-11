@@ -2,7 +2,8 @@ import { FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowRight, Calendar, Gift, Users, CheckCircle2, Sparkles } from 'lucide-react';
 import { api } from '../api';
-import { GamePublic, ParticipantPublic } from '../types';
+import { AuthUser, GamePublic, ParticipantPublic } from '../types';
+import { EmailPasswordAuthForm } from '../components/EmailPasswordAuthForm';
 import { PineSprig, WaxSeal } from '../components/Stickers';
 import { FairyLights } from '../components/FairyLights';
 import { SnowbankDivider } from '../components/SnowbankDivider';
@@ -10,9 +11,19 @@ import { DecoratedTree, WavingSanta } from '../components/SantaIllustrations';
 
 interface JoinGamePageProps {
   onEmailActivity: () => void;
+  authUser?: AuthUser | null;
+  googleClientId?: string | null;
+  googleConfigured?: boolean;
+  onAuthSuccess?: (user: AuthUser) => void;
 }
 
-export function JoinGamePage({ onEmailActivity }: JoinGamePageProps) {
+export function JoinGamePage({
+  onEmailActivity,
+  authUser = null,
+  googleClientId = null,
+  googleConfigured = false,
+  onAuthSuccess,
+}: JoinGamePageProps) {
   const { code = '' } = useParams();
   const navigate = useNavigate();
 
@@ -43,7 +54,11 @@ export function JoinGamePage({ onEmailActivity }: JoinGamePageProps) {
         setLoadError(err instanceof Error ? err.message : 'Game not found.');
       })
       .finally(() => setLoading(false));
-  }, [code]);
+    if (authUser) {
+      setName(authUser.name);
+      setEmail(authUser.email);
+    }
+  }, [code, authUser]);
 
   const handleJoin = async (e: FormEvent) => {
     e.preventDefault();
@@ -265,8 +280,41 @@ export function JoinGamePage({ onEmailActivity }: JoinGamePageProps) {
                         </span>
                       </Link>
                     </div>
+                  ) : !authUser ? (
+                    <div style={{ position: 'relative', zIndex: 2, padding: '6px 0' }}>
+                      <h2 className="display" style={{ margin: '0 0 6px', fontSize: '28px' }}>
+                        Register or sign in to join
+                      </h2>
+                      <p style={{ margin: '0 0 12px', fontSize: '13.5px', color: 'var(--ink-2)', lineHeight: 1.45 }}>
+                        Use your mail ID and password so we can send your Secret Santa target and
+                        daily mystery tasks straight to your inbox.
+                      </p>
+                      <EmailPasswordAuthForm
+                        defaultMode="register"
+                        googleClientId={googleClientId}
+                        googleConfigured={googleConfigured}
+                        onSuccess={(u) => onAuthSuccess?.(u)}
+                      />
+                    </div>
                   ) : (
                     <form onSubmit={handleJoin} style={{ position: 'relative', zIndex: 2 }}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          padding: '8px 12px',
+                          marginBottom: '10px',
+                          borderRadius: '12px',
+                          background: 'rgba(22, 101, 52, 0.08)',
+                          border: '1px solid rgba(22, 101, 52, 0.18)',
+                          fontSize: '13px',
+                          fontWeight: 650,
+                          color: '#0e5930',
+                        }}
+                      >
+                        Signed in as {authUser.name} ({authUser.email})
+                      </div>
                       <div className="ruled-row">
                         <span className="ruled-label">Name</span>
                         <input

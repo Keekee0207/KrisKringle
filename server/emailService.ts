@@ -150,9 +150,10 @@ async function deliverInBackground(
   bodyText: string,
   bodyHtml: string,
   senderLabel: string
-) {
+): Promise<{ deliveryStatus: string; deliveryError?: string }> {
   let deliveryStatus = 'simulated';
   let smtpMessageId = '';
+  let deliveryError: string | undefined;
 
   try {
     // 1. Prefer HTTPS APIs (Brevo / Resend) because free hosts like Render block outbound SMTP ports 587/465
@@ -173,11 +174,12 @@ async function deliverInBackground(
         }),
         signal: AbortSignal.timeout(8000),
       });
-      const data = (await res.json().catch(() => ({}))) as { messageId?: string };
+      const data = (await res.json().catch(() => ({}))) as { messageId?: string; message?: string };
       if (res.ok) {
         deliveryStatus = 'sent';
         smtpMessageId = data.messageId || 'brevo';
       } else {
+        deliveryError = data.message || `Brevo API error (${res.status})`;
         console.error('[emailService] Brevo API failed:', res.status, data);
         deliveryStatus = 'failed';
       }
@@ -198,11 +200,12 @@ async function deliverInBackground(
         }),
         signal: AbortSignal.timeout(8000),
       });
-      const data = (await res.json().catch(() => ({}))) as { id?: string };
+      const data = (await res.json().catch(() => ({}))) as { id?: string; message?: string };
       if (res.ok) {
         deliveryStatus = 'sent';
         smtpMessageId = data.id || 'resend';
       } else {
+        deliveryError = data.message || `Resend API error (${res.status})`;
         console.error('[emailService] Resend API failed:', res.status, data);
         deliveryStatus = 'failed';
       }
@@ -221,6 +224,7 @@ async function deliverInBackground(
       }
     }
   } catch (err) {
+    deliveryError = err instanceof Error ? err.message : 'Email delivery failed/timed out';
     console.error('[emailService] Email delivery failed/timed out, kept in Mailroom:', err);
     deliveryStatus = 'failed';
   }
@@ -231,9 +235,14 @@ async function deliverInBackground(
       [deliveryStatus, smtpMessageId, emailRowId]
     ).catch((e) => console.error('[emailService] Status update error:', e));
   }
+
+  return { deliveryStatus, deliveryError };
 }
 
-export async function sendAndLogEmail(input: SendEmailInput): Promise<EmailRow> {
+export async function sendAndLogEmail(
+  input: SendEmailInput,
+  options?: { awaitDelivery?: boolean }
+): Promise<EmailRow & { deliveryError?: string }> {
   const senderLabel = input.senderLabel || 'Kris Kringle';
   const bodyText = [
     input.heading,
@@ -273,15 +282,22 @@ export async function sendAndLogEmail(input: SendEmailInput): Promise<EmailRow> 
   );
 
   const rowId = result.lastInsertRowid;
+  let deliveryError: string | undefined;
 
-  // Dispatch external email asynchronously so API responses return immediately!
   if (isSmtpConfigured()) {
-    setImmediate(() => {
-      void deliverInBackground(rowId, input, bodyText, bodyHtml, senderLabel);
-    });
+    if (options?.awaitDelivery) {
+      const outcome = await deliverInBackground(rowId, input, bodyText, bodyHtml, senderLabel);
+      deliveryError = outcome.deliveryError;
+    } else {
+      // Dispatch external email asynchronously so multi-recipient API responses return immediately!
+      setImmediate(() => {
+        void deliverInBackground(rowId, input, bodyText, bodyHtml, senderLabel);
+      });
+    }
   }
 
-  return (await queryOne<EmailRow>('SELECT * FROM emails WHERE id = ?', [rowId])) as EmailRow;
+  const row = (await queryOne<EmailRow>('SELECT * FROM emails WHERE id = ?', [rowId])) as EmailRow;
+  return { ...row, deliveryError };
 }
 
 export function getAppBaseUrl(): string {

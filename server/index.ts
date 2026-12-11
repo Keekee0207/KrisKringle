@@ -18,13 +18,22 @@ import {
   ParticipantRow,
   TaskRow,
   EmailRow,
+  UserRow,
   generateGameCode,
   generateToken,
   generatePin,
   normalizeEmail,
+  hashPassword,
+  verifyPassword,
 } from './db.ts';
 import { generateDerangement } from './secretSanta.ts';
 import { sendAndLogEmail, isSmtpConfigured, getAppBaseUrl, formatBudget } from './emailService.ts';
+import {
+  getGoogleClientId,
+  isGoogleAuthConfigured,
+  verifyGoogleIdToken,
+  GoogleUserProfile,
+} from './googleAuth.ts';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
@@ -94,6 +103,37 @@ function writeSessionMap(req: Request, res: Response, map: SessionMap, activeEma
   }
 }
 
+function readUserSession(req: Request): GoogleUserProfile | null {
+  try {
+    const raw = req.signedCookies?.kk_user;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<GoogleUserProfile>;
+    if (!parsed.email || !parsed.name) return null;
+    return {
+      email: String(parsed.email).trim().toLowerCase(),
+      name: String(parsed.name).trim(),
+      picture: String(parsed.picture || '').trim(),
+      sub: String(parsed.sub || parsed.email).trim(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeUserSession(req: Request, res: Response, user: GoogleUserProfile) {
+  const protoHeader = req.get('x-forwarded-proto')?.split(',')[0]?.trim();
+  const isHttps = req.secure || protoHeader === 'https';
+  const cookieOpts = {
+    httpOnly: true,
+    signed: true,
+    sameSite: 'lax' as const,
+    secure: isHttps,
+    maxAge: 1000 * 60 * 60 * 24 * 60, // 60 days
+  };
+  res.cookie('kk_user', JSON.stringify(user), cookieOpts);
+  res.cookie('kk_email', user.email, cookieOpts);
+}
+
 async function getGameByCode(code: string): Promise<GameRow | undefined> {
   return queryOne<GameRow>('SELECT * FROM games WHERE UPPER(code) = UPPER(?)', [code.trim()]);
 }
@@ -146,6 +186,25 @@ async function resolveAuth(
     }
   }
 
+  const googleUser = readUserSession(req);
+  if (googleUser?.email) {
+    const emailLower = googleUser.email.toLowerCase();
+    const isOrgByEmail = game.organizer_email.toLowerCase() === emailLower;
+    const p = await queryOne<ParticipantRow>(
+      'SELECT * FROM participants WHERE game_id = ? AND LOWER(email) = LOWER(?)',
+      [game.id, emailLower]
+    );
+    if (p) {
+      return {
+        participant: p,
+        isOrganizer: Boolean(p.is_organizer) || isOrgByEmail,
+      };
+    }
+    if (isOrgByEmail) {
+      return { participant: null, isOrganizer: true };
+    }
+  }
+
   return { participant: null, isOrganizer: false };
 }
 
@@ -176,8 +235,146 @@ app.get('/api/health', (_req, res) => {
     ok: true,
     smtpConfigured: isSmtpConfigured(),
     tursoConfigured: isTursoConfigured(),
+    googleConfigured: isGoogleAuthConfigured(),
     now: new Date().toISOString(),
   });
+});
+
+// Auth session info & Google Sign-In
+app.get('/api/auth/me', (req, res) => {
+  const user = readUserSession(req);
+  res.json({
+    user: user
+      ? {
+          email: user.email,
+          name: user.name,
+          picture: user.picture,
+        }
+      : null,
+    googleClientId: getGoogleClientId() || null,
+    googleConfigured: isGoogleAuthConfigured(),
+  });
+});
+
+app.post('/api/auth/google', async (req, res) => {
+  try {
+    const credential = typeof req.body?.credential === 'string' ? req.body.credential : '';
+    if (!credential) {
+      res.status(400).json({ error: 'Missing Google sign-in credential.' });
+      return;
+    }
+
+    const user = await verifyGoogleIdToken(credential);
+    writeUserSession(req, res, user);
+    res.json({
+      ok: true,
+      user: {
+        email: user.email,
+        name: user.name,
+        picture: user.picture,
+      },
+    });
+  } catch (err) {
+    console.error('POST /api/auth/google error:', err);
+    res.status(401).json({
+      error: err instanceof Error ? err.message : 'Google Sign-In failed.',
+    });
+  }
+});
+
+app.post('/api/auth/register', async (req, res) => {
+  try {
+    const name = String(req.body?.name || '').trim();
+    const emailRaw = String(req.body?.email || '').trim();
+    const password = String(req.body?.password || '');
+
+    if (!name || !emailRaw || !password) {
+      res.status(400).json({ error: 'Name, email ID, and password are required.' });
+      return;
+    }
+
+    const email = normalizeEmail(emailRaw);
+    if (!email.includes('@') || !email.includes('.')) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+
+    if (password.length < 6) {
+      res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+      return;
+    }
+
+    const existing = await queryOne<UserRow>('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [email]);
+    if (existing) {
+      res.status(409).json({ error: 'An account with this email ID already exists. Please sign in.' });
+      return;
+    }
+
+    const passwordHash = hashPassword(password);
+    const result = await executeSql(
+      'INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)',
+      [name, email, passwordHash]
+    );
+
+    const profile: GoogleUserProfile = {
+      email,
+      name,
+      picture: '',
+      sub: String(result.lastInsertRowid),
+    };
+    writeUserSession(req, res, profile);
+
+    res.status(201).json({
+      ok: true,
+      user: { email: profile.email, name: profile.name, picture: '' },
+    });
+  } catch (err) {
+    console.error('POST /api/auth/register error:', err);
+    res.status(500).json({ error: 'Failed to create account.' });
+  }
+});
+
+app.post('/api/auth/signin', async (req, res) => {
+  try {
+    const emailRaw = String(req.body?.email || '').trim();
+    const password = String(req.body?.password || '');
+
+    if (!emailRaw || !password) {
+      res.status(400).json({ error: 'Email ID and password are required.' });
+      return;
+    }
+
+    const email = normalizeEmail(emailRaw);
+    const userRow = await queryOne<UserRow>('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [email]);
+
+    if (!userRow || !verifyPassword(password, userRow.password_hash)) {
+      res.status(401).json({ error: 'Incorrect email ID or password.' });
+      return;
+    }
+
+    const profile: GoogleUserProfile = {
+      email: userRow.email,
+      name: userRow.name,
+      picture: '',
+      sub: String(userRow.id),
+    };
+    writeUserSession(req, res, profile);
+
+    res.json({
+      ok: true,
+      user: { email: profile.email, name: profile.name, picture: '' },
+    });
+  } catch (err) {
+    console.error('POST /api/auth/signin error:', err);
+    res.status(500).json({ error: 'Failed to sign in.' });
+  }
+});
+
+app.post('/api/auth/logout', (_req, res) => {
+  res.clearCookie('kk_user');
+  res.clearCookie('kk_email');
+  res.clearCookie('kk_sessions');
+  res.json({ ok: true });
 });
 
 app.get('/api/stats', async (_req, res) => {
@@ -613,10 +810,34 @@ app.post('/api/auth/login', async (req, res) => {
 app.get('/api/my-games', async (req, res) => {
   try {
     const sessions = readSessionMap(req);
-    const activeEmail = (req.signedCookies?.kk_email as string | undefined) || '';
+    const googleUser = readUserSession(req);
+    const activeEmail =
+      googleUser?.email || (req.signedCookies?.kk_email as string | undefined) || '';
     const codes = Object.keys(sessions);
 
-    const games = await Promise.all(codes.map((c) => getGameByCode(c)));
+    const sessionGames = await Promise.all(codes.map((c) => getGameByCode(c)));
+    const accountGames = googleUser?.email
+      ? await queryAll<GameRow>(
+          `SELECT DISTINCT g.*
+           FROM games g
+           LEFT JOIN participants p ON p.game_id = g.id
+           WHERE LOWER(g.organizer_email) = LOWER(?)
+              OR LOWER(p.email) = LOWER(?)
+           ORDER BY g.created_at DESC`,
+          [googleUser.email, googleUser.email]
+        )
+      : [];
+
+    const mergedMap = new Map<string, GameRow>();
+    for (const g of accountGames) {
+      mergedMap.set(g.code, g);
+    }
+    for (const g of sessionGames) {
+      if (g && !mergedMap.has(g.code)) {
+        mergedMap.set(g.code, g);
+      }
+    }
+
     const result: Array<{
       code: string;
       name: string;
@@ -626,20 +847,34 @@ app.get('/api/my-games', async (req, res) => {
       role: string;
     }> = [];
 
-    for (const game of games) {
-      if (!game) continue;
+    for (const game of mergedMap.values()) {
       const entry = sessions[game.code];
+      const isOrganizer =
+        entry?.organizerToken === game.organizer_token ||
+        (Boolean(googleUser?.email) &&
+          game.organizer_email.toLowerCase() === googleUser!.email.toLowerCase());
+      const role = isOrganizer
+        ? game.organizer_participates
+          ? 'Organizer & Player'
+          : 'Organizer'
+        : 'Participant';
       result.push({
         code: game.code,
         name: game.name,
         status: game.status,
         exchangeDate: game.exchange_date,
         budget: formatBudget(game),
-        role: entry?.organizerToken === game.organizer_token ? 'Organizer & Player' : 'Participant',
+        role,
       });
     }
 
-    res.json({ activeEmail, games: result });
+    res.json({
+      activeEmail,
+      user: googleUser
+        ? { email: googleUser.email, name: googleUser.name, picture: googleUser.picture }
+        : null,
+      games: result,
+    });
   } catch (err) {
     console.error('GET /api/my-games error:', err);
     res.status(500).json({ error: 'Failed to load active games.' });
@@ -1151,34 +1386,44 @@ app.post('/api/games/:code/tasks', async (req, res) => {
 
     const taskId = result.lastInsertRowid;
     const baseUrl = getBaseUrlForRequest(req);
-    const gifteeMagicUrl = `${baseUrl}/game/${game.code}?token=${giftee.access_token}`;
+    const gifteeMagicUrl = `${baseUrl}/game/${game.code}?token=${giftee.access_token}&tab=mystery`;
 
-    await sendAndLogEmail({
-      gameId: game.id,
-      gameCode: game.code,
-      recipientEmail: giftee.email,
-      recipientName: giftee.name,
-      emailType: 'DAILY_TASK',
-      subject: `[${game.code}] Day ${dayNumber} Mystery Task from your Secret Santa!`,
-      heading: `Day ${dayNumber}: ${title.trim()}`,
-      preheader: `Your Secret Santa sent you a new daily challenge and clue.`,
-      bodyParagraphs: [
-        `Dear ${giftee.name},`,
-        message.trim(),
-        ...(clueHint?.trim() ? [`Mystery Clue: "${clueHint.trim()}"`] : []),
-        `Log in to your Kris Kringle dashboard to mark this challenge complete or leave an anonymous reply for your Secret Santa!`,
-      ],
-      highlightBox: {
-        label: `DAY ${dayNumber} CHALLENGE`,
-        value: title.trim(),
-        subtext: `Gift exchange & reveal on ${game.exchange_date}`,
+    const emailResult = await sendAndLogEmail(
+      {
+        gameId: game.id,
+        gameCode: game.code,
+        recipientEmail: giftee.email,
+        recipientName: giftee.name,
+        emailType: 'DAILY_TASK',
+        subject: `[${game.code}] Day ${dayNumber} Mystery Task from your Secret Santa!`,
+        heading: `Day ${dayNumber}: ${title.trim()}`,
+        preheader: `Your Secret Santa sent you a new daily challenge and clue.`,
+        bodyParagraphs: [
+          `Dear ${giftee.name},`,
+          message.trim(),
+          ...(clueHint?.trim() ? [`Mystery Clue: "${clueHint.trim()}"`] : []),
+          `Sign in to your Kris Kringle dashboard to mark this task complete or leave an anonymous reply for your Secret Santa!`,
+        ],
+        highlightBox: {
+          label: `DAY ${dayNumber} CHALLENGE`,
+          value: title.trim(),
+          subtext: `Gift exchange & reveal on ${game.exchange_date}`,
+        },
+        ctaLabel: 'Open My Mystery Inbox',
+        ctaUrl: gifteeMagicUrl,
+        senderLabel: 'your secret santa',
       },
-      ctaLabel: 'Open My Mystery Inbox',
-      ctaUrl: gifteeMagicUrl,
-      senderLabel: 'your secret santa',
-    });
+      { awaitDelivery: true }
+    );
 
-    res.status(201).json({ ok: true, taskId, dayNumber });
+    res.status(201).json({
+      ok: true,
+      taskId,
+      dayNumber,
+      deliveryStatus: emailResult.delivery_status,
+      deliveryError: emailResult.deliveryError,
+      gifteeEmail: giftee.email,
+    });
   } catch (err) {
     console.error('POST /api/games/:code/tasks error:', err);
     res.status(500).json({ error: 'Failed to send daily task.' });

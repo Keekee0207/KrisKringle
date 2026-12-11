@@ -2,6 +2,8 @@ import { FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Check, Copy, Mail, Sparkles } from 'lucide-react';
 import { api } from '../api';
+import { AuthUser } from '../types';
+import { EmailPasswordAuthForm } from '../components/EmailPasswordAuthForm';
 import { FairyLights } from '../components/FairyLights';
 import { DotCountdown } from '../components/DotCountdown';
 import { SnowbankDivider } from '../components/SnowbankDivider';
@@ -27,9 +29,21 @@ import { musicBox } from '../utils/christmasAudio';
 
 interface LandingPageProps {
   onEmailActivity: () => void;
+  authUser?: AuthUser | null;
+  googleClientId?: string | null;
+  googleConfigured?: boolean;
+  onAuthSuccess?: (user: AuthUser) => void;
+  onLogout?: () => void;
 }
 
-export function LandingPage({ onEmailActivity }: LandingPageProps) {
+export function LandingPage({
+  onEmailActivity,
+  authUser = null,
+  googleClientId = null,
+  googleConfigured = false,
+  onAuthSuccess,
+  onLogout,
+}: LandingPageProps) {
   const navigate = useNavigate();
   const year = new Date().getFullYear();
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -85,7 +99,11 @@ export function LandingPage({ onEmailActivity }: LandingPageProps) {
 
   useEffect(() => {
     refreshHomeData();
-  }, []);
+    if (authUser) {
+      setCreatorName(authUser.name);
+      setCreatorEmail(authUser.email);
+    }
+  }, [authUser]);
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
@@ -382,6 +400,67 @@ export function LandingPage({ onEmailActivity }: LandingPageProps) {
                   <div className="composer-date">{prettyDate}</div>
                 </div>
 
+                {authUser && !createdResult && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      padding: '8px 12px',
+                      marginBottom: '12px',
+                      borderRadius: '12px',
+                      background: 'rgba(22, 101, 52, 0.08)',
+                      border: '1px solid rgba(22, 101, 52, 0.18)',
+                      position: 'relative',
+                      zIndex: 2,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                      {authUser.picture && (
+                        <img
+                          src={authUser.picture}
+                          alt={authUser.name}
+                          referrerPolicy="no-referrer"
+                          style={{
+                            width: '26px',
+                            height: '26px',
+                            borderRadius: '999px',
+                            objectFit: 'cover',
+                            flexShrink: 0,
+                          }}
+                        />
+                      )}
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '13px', fontWeight: 700, color: '#0e5930' }}>
+                          Welcome, {authUser.name}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '11.5px',
+                            color: 'var(--ink-soft)',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {authUser.email}
+                        </div>
+                      </div>
+                    </div>
+                    {onLogout && (
+                      <button
+                        type="button"
+                        onClick={onLogout}
+                        className="link-btn"
+                        style={{ fontSize: '12px', color: 'var(--ink-soft)', flexShrink: 0 }}
+                      >
+                        Sign out
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {createdResult ? (
                   <div style={{ position: 'relative', zIndex: 2, padding: '8px 0 6px' }}>
                     <div className="pill-badge pill-badge--green" style={{ marginBottom: '12px' }}>
@@ -484,6 +563,22 @@ export function LandingPage({ onEmailActivity }: LandingPageProps) {
                       </Link>
                     </div>
                   </form>
+                ) : !authUser && mode === 'create' ? (
+                  <div style={{ position: 'relative', zIndex: 2, padding: '4px 0' }}>
+                    <h3 className="display" style={{ margin: '0 0 6px', fontSize: '28px' }}>
+                      Sign in to get started
+                    </h3>
+                    <p style={{ margin: '0 0 12px', fontSize: '13.5px', color: 'var(--ink-2)', lineHeight: 1.45 }}>
+                      Register or sign in with your email ID and password so your name is shown and
+                      your Secret Santa games stay saved.
+                    </p>
+                    <EmailPasswordAuthForm
+                      defaultMode="register"
+                      googleClientId={googleClientId}
+                      googleConfigured={googleConfigured}
+                      onSuccess={(u) => onAuthSuccess?.(u)}
+                    />
+                  </div>
                 ) : (
                   <form onSubmit={handleCreate} style={{ position: 'relative', zIndex: 2 }}>
                     <div className="ruled-row">

@@ -1,4 +1,4 @@
-import { DashboardPayload, EmailItem, GamePublic, ParticipantPublic } from './types';
+import { AuthUser, DashboardPayload, EmailItem, GamePublic, ParticipantPublic } from './types';
 
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch(url, {
@@ -71,9 +71,37 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  getAuthMe: () =>
+    request<{
+      user: AuthUser | null;
+      googleClientId: string | null;
+      googleConfigured: boolean;
+    }>('/api/auth/me'),
+
+  googleLogin: (credential: string) =>
+    request<{ ok: boolean; user: AuthUser }>('/api/auth/google', {
+      method: 'POST',
+      body: JSON.stringify({ credential }),
+    }),
+
+  registerAccount: (payload: { name: string; email: string; password: string }) =>
+    request<{ ok: boolean; user: AuthUser }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  signInAccount: (payload: { email: string; password: string }) =>
+    request<{ ok: boolean; user: AuthUser }>('/api/auth/signin', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+
   getMyGames: () =>
     request<{
       activeEmail: string;
+      user?: AuthUser | null;
       games: Array<{
         code: string;
         name: string;
@@ -123,7 +151,14 @@ export const api = {
     }),
 
   sendTask: (code: string, payload: { title: string; message: string; clueHint?: string }) =>
-    request<{ ok: boolean; taskId: number; dayNumber: number }>(`/api/games/${encodeURIComponent(code)}/tasks`, {
+    request<{
+      ok: boolean;
+      taskId: number;
+      dayNumber: number;
+      deliveryStatus?: string;
+      deliveryError?: string;
+      gifteeEmail?: string;
+    }>(`/api/games/${encodeURIComponent(code)}/tasks`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

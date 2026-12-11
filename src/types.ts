@@ -1,5 +1,11 @@
 export type GameStatus = 'registration' | 'assigned' | 'exchange' | 'revealed';
 
+export interface AuthUser {
+  email: string;
+  name: string;
+  picture: string;
+}
+
 export interface GamePublic {
   id: number;
   code: string;

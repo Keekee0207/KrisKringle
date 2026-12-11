@@ -66,7 +66,12 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom }: DashboardPage
   const [toast, setToast] = useState('');
 
   // Tab state
-  const [tab, setTab] = useState<'mission' | 'mystery' | 'reveal' | 'organizer'>('mission');
+  const initialTab = searchParams.get('tab');
+  const [tab, setTab] = useState<'mission' | 'mystery' | 'reveal' | 'organizer'>(
+    initialTab === 'mystery' || initialTab === 'reveal' || initialTab === 'organizer'
+      ? initialTab
+      : 'mission'
+  );
 
   // Inline Login form if unauthenticated
   const [loginEmail, setLoginEmail] = useState('');
@@ -196,7 +201,19 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom }: DashboardPage
       setTaskTitle('');
       setTaskMessage('');
       setTaskClue('');
-      showToast(`Day ${res.dayNumber} task emailed anonymously to ${data.myGiftee?.name}!`);
+      if (res.deliveryStatus === 'sent') {
+        showToast(
+          `Day ${res.dayNumber} task emailed directly to ${data.myGiftee?.name} (${res.gifteeEmail || data.myGiftee?.email})!`
+        );
+      } else if (res.deliveryStatus === 'failed') {
+        showToast(
+          `Task saved in dashboard, but email delivery failed (${res.deliveryError || 'check email settings'}).`
+        );
+      } else {
+        showToast(
+          `Day ${res.dayNumber} task delivered to ${data.myGiftee?.name}'s dashboard & Mailroom (configure Brevo/Resend/SMTP for real inbox emails).`
+        );
+      }
       onEmailActivity();
       await loadDashboard(null);
     } catch (err) {
@@ -880,7 +897,10 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom }: DashboardPage
                       <div className="ruled-row">
                         <span className="ruled-label">To</span>
                         <span style={{ fontWeight: 700, fontSize: '16px' }}>
-                          {myGiftee?.name} <span style={{ color: 'var(--ink-soft)', fontWeight: 400 }}>(via anonymous email)</span>
+                          {myGiftee?.name}{' '}
+                          <span style={{ color: 'var(--ink-soft)', fontWeight: 400 }}>
+                            ({myGiftee?.email} · sent anonymously)
+                          </span>
                         </span>
                       </div>
 

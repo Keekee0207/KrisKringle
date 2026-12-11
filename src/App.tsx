@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { api } from './api';
+import { AuthUser } from './types';
 import { Snowfall } from './components/Snowfall';
 import { RedDotCursor } from './components/RedDotCursor';
 import { Navbar } from './components/Navbar';
@@ -16,6 +17,31 @@ function AppShell() {
   const [mailOpen, setMailOpen] = useState(false);
   const [mailFilter, setMailFilter] = useState<{ gameCode?: string; email?: string }>({});
   const [unreadCount, setUnreadCount] = useState(0);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [googleClientId, setGoogleClientId] = useState<string | null>(null);
+  const [googleConfigured, setGoogleConfigured] = useState(false);
+
+  const refreshAuth = () => {
+    api
+      .getAuthMe()
+      .then((res) => {
+        setAuthUser(res.user);
+        setGoogleClientId(res.googleClientId);
+        setGoogleConfigured(res.googleConfigured);
+      })
+      .catch(() => {});
+  };
+
+  const handleAuthSuccess = (user: AuthUser) => {
+    setAuthUser(user);
+    refreshUnread();
+  };
+
+  const handleLogout = async () => {
+    await api.logout().catch(() => {});
+    setAuthUser(null);
+    refreshUnread();
+  };
 
   const refreshUnread = () => {
     api
@@ -25,6 +51,10 @@ function AppShell() {
       })
       .catch(() => {});
   };
+
+  useEffect(() => {
+    refreshAuth();
+  }, []);
 
   useEffect(() => {
     refreshUnread();
@@ -50,12 +80,49 @@ function AppShell() {
         overRedHero={overRedHero}
         unreadCount={unreadCount}
         onOpenMailroom={() => openMailroom()}
+        authUser={authUser}
+        onLogout={handleLogout}
       />
 
       <Routes>
-        <Route path="/" element={<LandingPage onEmailActivity={refreshUnread} />} />
-        <Route path="/join/:code" element={<JoinGamePage onEmailActivity={refreshUnread} />} />
-        <Route path="/login" element={<LoginPage onEmailActivity={refreshUnread} />} />
+        <Route
+          path="/"
+          element={
+            <LandingPage
+              onEmailActivity={refreshUnread}
+              authUser={authUser}
+              googleClientId={googleClientId}
+              googleConfigured={googleConfigured}
+              onAuthSuccess={handleAuthSuccess}
+              onLogout={handleLogout}
+            />
+          }
+        />
+        <Route
+          path="/join/:code"
+          element={
+            <JoinGamePage
+              onEmailActivity={refreshUnread}
+              authUser={authUser}
+              googleClientId={googleClientId}
+              googleConfigured={googleConfigured}
+              onAuthSuccess={handleAuthSuccess}
+            />
+          }
+        />
+        <Route
+          path="/login"
+          element={
+            <LoginPage
+              onEmailActivity={refreshUnread}
+              authUser={authUser}
+              googleClientId={googleClientId}
+              googleConfigured={googleConfigured}
+              onAuthSuccess={handleAuthSuccess}
+              onLogout={handleLogout}
+            />
+          }
+        />
         <Route
           path="/game/:code"
           element={

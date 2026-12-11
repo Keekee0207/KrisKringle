@@ -2,14 +2,28 @@ import { FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, KeyRound, Mail, Sparkles } from 'lucide-react';
 import { api } from '../api';
+import { AuthUser } from '../types';
+import { EmailPasswordAuthForm } from '../components/EmailPasswordAuthForm';
 import { SnowbankDivider } from '../components/SnowbankDivider';
 import { WaxSeal } from '../components/Stickers';
 
 interface LoginPageProps {
   onEmailActivity: () => void;
+  authUser?: AuthUser | null;
+  googleClientId?: string | null;
+  googleConfigured?: boolean;
+  onAuthSuccess?: (user: AuthUser) => void;
+  onLogout?: () => void;
 }
 
-export function LoginPage({ onEmailActivity }: LoginPageProps) {
+export function LoginPage({
+  onEmailActivity,
+  authUser = null,
+  googleClientId = null,
+  googleConfigured = false,
+  onAuthSuccess,
+  onLogout,
+}: LoginPageProps) {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
@@ -28,7 +42,7 @@ export function LoginPage({ onEmailActivity }: LoginPageProps) {
       .getMyGames()
       .then((res) => setMyGames(res.games))
       .catch(() => {});
-  }, []);
+  }, [authUser]);
 
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -103,6 +117,62 @@ export function LoginPage({ onEmailActivity }: LoginPageProps) {
               <div className="composer-head">
                 <span className="composer-stamp-title">PARTICIPANT SIGN IN</span>
                 <span className="composer-date">Private Access</span>
+              </div>
+
+              <div
+                style={{
+                  position: 'relative',
+                  zIndex: 2,
+                  paddingBottom: '14px',
+                  marginBottom: '14px',
+                  borderBottom: '1px dashed rgba(19, 17, 17, 0.16)',
+                }}
+              >
+                {authUser ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      padding: '10px 12px',
+                      borderRadius: '12px',
+                      background: 'rgba(22, 101, 52, 0.08)',
+                      border: '1px solid rgba(22, 101, 52, 0.18)',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0e5930' }}>
+                        Signed in as {authUser.name}
+                      </div>
+                      <div style={{ fontSize: '12px', color: 'var(--ink-soft)' }}>
+                        {authUser.email}
+                      </div>
+                    </div>
+                    {onLogout && (
+                      <button
+                        type="button"
+                        onClick={onLogout}
+                        className="btn btn--ghost"
+                        style={{ padding: '6px 10px', fontSize: '12px' }}
+                      >
+                        Sign out
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div>
+                    <div style={{ fontSize: '13px', color: 'var(--ink-2)', fontWeight: 600, marginBottom: '10px' }}>
+                      Sign in or register with your mail ID and password to view all your games:
+                    </div>
+                    <EmailPasswordAuthForm
+                      defaultMode="signin"
+                      googleClientId={googleClientId}
+                      googleConfigured={googleConfigured}
+                      onSuccess={(u) => onAuthSuccess?.(u)}
+                    />
+                  </div>
+                )}
               </div>
 
               <form onSubmit={handleLogin} style={{ position: 'relative', zIndex: 2 }}>

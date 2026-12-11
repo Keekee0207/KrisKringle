@@ -1,15 +1,24 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Mail, Volume2, VolumeX, ArrowRight } from 'lucide-react';
+import { Mail, Volume2, VolumeX, ArrowRight, LogOut, UserCheck } from 'lucide-react';
+import { AuthUser } from '../types';
 import { musicBox } from '../utils/christmasAudio';
 
 interface NavbarProps {
   onOpenMailroom: () => void;
   unreadCount?: number;
   overRedHero?: boolean;
+  authUser?: AuthUser | null;
+  onLogout?: () => void;
 }
 
-export function Navbar({ onOpenMailroom, unreadCount = 0, overRedHero = false }: NavbarProps) {
+export function Navbar({
+  onOpenMailroom,
+  unreadCount = 0,
+  overRedHero = false,
+  authUser = null,
+  onLogout,
+}: NavbarProps) {
   const location = useLocation();
   const [scrolled, setScrolled] = useState(false);
   const [playing, setPlaying] = useState(musicBox.isPlaying());
@@ -117,6 +126,79 @@ export function Navbar({ onOpenMailroom, unreadCount = 0, overRedHero = false }:
           {location.pathname !== '/login' && (
             <Link to="/login" className="btn btn--small btn--ghost">
               my games
+            </Link>
+          )}
+
+          {authUser ? (
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '4px 10px 4px 5px',
+                borderRadius: '999px',
+                background: 'rgba(255, 253, 248, 0.16)',
+                border: '1px solid rgba(255, 253, 248, 0.28)',
+                color: overRedHero && !scrolled ? '#fffdf8' : 'var(--ink)',
+              }}
+              title={`Signed in as ${authUser.email}`}
+            >
+              {authUser.picture ? (
+                <img
+                  src={authUser.picture}
+                  alt={authUser.name}
+                  referrerPolicy="no-referrer"
+                  style={{
+                    width: '26px',
+                    height: '26px',
+                    borderRadius: '999px',
+                    objectFit: 'cover',
+                  }}
+                />
+              ) : (
+                <span
+                  style={{
+                    width: '26px',
+                    height: '26px',
+                    borderRadius: '999px',
+                    background: 'var(--red)',
+                    color: '#fff',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                  }}
+                >
+                  <UserCheck size={14} />
+                </span>
+              )}
+              <span style={{ fontSize: '13px', fontWeight: 650, maxWidth: '130px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {authUser.name}
+              </span>
+              {onLogout && (
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  title="Sign out"
+                  style={{
+                    border: 0,
+                    background: 'transparent',
+                    color: 'inherit',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    padding: '2px',
+                    opacity: 0.8,
+                  }}
+                >
+                  <LogOut size={14} />
+                </button>
+              )}
+            </div>
+          ) : (
+            <Link to="/login" className="btn btn--small btn--ghost">
+              sign in
             </Link>
           )}
 
