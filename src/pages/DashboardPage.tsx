@@ -61,8 +61,9 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom, authUser = null
   const tokenParam = searchParams.get('token');
   const prevAuthRef = useRef<AuthUser | null>(authUser);
 
-  const [data, setData] = useState<DashboardPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cachedInitial = tokenParam ? null : api.getCachedDashboard(code);
+  const [data, setData] = useState<DashboardPayload | null>(cachedInitial);
+  const [loading, setLoading] = useState(!cachedInitial);
   const [authRequired, setAuthRequired] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
@@ -111,8 +112,10 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom, authUser = null
     setTimeout(() => setToast(''), 4000);
   };
 
-  const loadDashboard = async (overrideToken?: string | null) => {
-    setLoading(true);
+  const loadDashboard = async (overrideToken?: string | null, silent = false) => {
+    if (!silent) {
+      setLoading(true);
+    }
     setError('');
     try {
       const payload = await api.getDashboard(code, overrideToken);
@@ -157,7 +160,15 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom, authUser = null
   };
 
   useEffect(() => {
-    void loadDashboard(tokenParam);
+    const cached = tokenParam ? null : api.getCachedDashboard(code);
+    if (cached) {
+      setData(cached);
+      setAuthRequired(false);
+      setLoading(false);
+      void loadDashboard(null, true);
+    } else {
+      void loadDashboard(tokenParam, false);
+    }
   }, [code]);
 
   useEffect(() => {
@@ -194,10 +205,10 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom, authUser = null
     setActionBusy(true);
     setError('');
     try {
-      const res = await api.assignPairs(data.game.code);
-      showToast(`Assigned ${res.assignedCount} Secret Santas! Assignment emails sent.`);
+      await api.assignPairs(data.game.code);
+      showToast(`Secret Santas paired! Confidential emails sent.`);
       onEmailActivity();
-      await loadDashboard(null);
+      await loadDashboard(null, true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to assign pairs.');
     } finally {
@@ -233,7 +244,7 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom, authUser = null
         );
       }
       onEmailActivity();
-      await loadDashboard(null);
+      await loadDashboard(null, true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not send task.');
     } finally {
@@ -249,7 +260,7 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom, authUser = null
         reply: replyDrafts[taskId],
       });
       showToast(completed ? 'Challenge marked complete!' : 'Challenge status updated.');
-      await loadDashboard(null);
+      await loadDashboard(null, true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update task.');
     }
@@ -280,7 +291,7 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom, authUser = null
       await api.openExchange(data.game.code);
       showToast('Final Gift Exchange & Guessing round is now open! Emails sent.');
       onEmailActivity();
-      await loadDashboard(null);
+      await loadDashboard(null, true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to open exchange.');
     } finally {
@@ -295,7 +306,7 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom, authUser = null
       await api.revealGame(data.game.code);
       showToast('Grand Reveal unlocked! All participants have been emailed.');
       onEmailActivity();
-      await loadDashboard(null);
+      await loadDashboard(null, true);
       setTab('reveal');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to reveal game.');
@@ -314,7 +325,7 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom, authUser = null
         giftOpened,
       });
       showToast('Your Secret Santa guess has been sealed!');
-      await loadDashboard(null);
+      await loadDashboard(null, true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to submit guess.');
     } finally {
@@ -335,7 +346,7 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom, authUser = null
         exchangeDate: cfgExchange,
       });
       showToast('Game settings updated.');
-      await loadDashboard(null);
+      await loadDashboard(null, true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update settings.');
     } finally {
@@ -349,7 +360,7 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom, authUser = null
     try {
       await api.updateMe(data.game.code, { giftHint: myHintDraft });
       showToast('Updated your gift wishlist hints!');
-      await loadDashboard(null);
+      await loadDashboard(null, true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save hint.');
     } finally {
@@ -785,7 +796,7 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom, authUser = null
                           checked={me.giftReady}
                           onChange={async (e) => {
                             await api.updateMe(game.code, { giftReady: e.target.checked });
-                            await loadDashboard(null);
+                            await loadDashboard(null, true);
                           }}
                           style={{ accentColor: 'var(--red)', width: '17px', height: '17px' }}
                         />
@@ -1380,7 +1391,7 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom, authUser = null
                               title="Remove participant"
                               onClick={async () => {
                                 await api.removeParticipant(game.code, p.id);
-                                await loadDashboard(null);
+                                await loadDashboard(null, true);
                               }}
                             >
                               <Trash2 size={14} />

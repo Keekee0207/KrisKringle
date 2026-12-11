@@ -127,6 +127,14 @@ export async function initDb(): Promise<void> {
       sent_at TEXT NOT NULL DEFAULT (datetime('now')),
       UNIQUE(game_id, santa_id, reminder_date)
     )`,
+    `CREATE INDEX IF NOT EXISTS idx_participants_game_id ON participants(game_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_participants_email ON participants(LOWER(email))`,
+    `CREATE INDEX IF NOT EXISTS idx_games_organizer_email ON games(LOWER(organizer_email))`,
+    `CREATE INDEX IF NOT EXISTS idx_assignments_game_santa ON assignments(game_id, santa_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_tasks_game_santa ON tasks(game_id, santa_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_tasks_game_giftee ON tasks(game_id, giftee_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_emails_unread ON emails(is_read)`,
+    `CREATE INDEX IF NOT EXISTS idx_emails_game_recipient ON emails(game_code, LOWER(recipient_email))`,
   ];
 
   for (const sql of statements) {

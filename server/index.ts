@@ -134,7 +134,66 @@ function writeUserSession(req: Request, res: Response, user: GoogleUserProfile) 
 }
 
 async function getGameByCode(code: string): Promise<GameRow | undefined> {
-  return queryOne<GameRow>('SELECT * FROM games WHERE UPPER(code) = UPPER(?)', [code.trim()]);
+  return queryOne<GameRow>('SELECT * FROM games WHERE code = ?', [code.trim().toUpperCase()]);
+}
+
+function resolveAuthFromList(
+  req: Request,
+  game: GameRow,
+  participants: ParticipantRow[]
+): {
+  participant: ParticipantRow | null;
+  isOrganizer: boolean;
+} {
+  const tokenFromHeader = (req.headers['x-access-token'] as string | undefined) || '';
+  const tokenFromQuery = (req.query.token as string | undefined) || '';
+  const explicitToken = tokenFromHeader || tokenFromQuery;
+
+  if (explicitToken) {
+    if (explicitToken === game.organizer_token) {
+      const orgParticipant = participants.find((p) => Boolean(p.is_organizer)) ?? null;
+      return { participant: orgParticipant, isOrganizer: true };
+    }
+    const p = participants.find((row) => row.access_token === explicitToken);
+    if (p) {
+      return { participant: p, isOrganizer: Boolean(p.is_organizer) };
+    }
+  }
+
+  const sessions = readSessionMap(req);
+  const entry = sessions[game.code];
+  if (entry) {
+    if (entry.accessToken) {
+      const p = participants.find((row) => row.access_token === entry.accessToken);
+      if (p) {
+        return {
+          participant: p,
+          isOrganizer: Boolean(p.is_organizer) || entry.organizerToken === game.organizer_token,
+        };
+      }
+    }
+    if (entry.organizerToken && entry.organizerToken === game.organizer_token) {
+      return { participant: null, isOrganizer: true };
+    }
+  }
+
+  const googleUser = readUserSession(req);
+  if (googleUser?.email) {
+    const emailLower = googleUser.email.toLowerCase();
+    const isOrgByEmail = game.organizer_email.toLowerCase() === emailLower;
+    const p = participants.find((row) => row.email.toLowerCase() === emailLower);
+    if (p) {
+      return {
+        participant: p,
+        isOrganizer: Boolean(p.is_organizer) || isOrgByEmail,
+      };
+    }
+    if (isOrgByEmail) {
+      return { participant: null, isOrganizer: true };
+    }
+  }
+
+  return { participant: null, isOrganizer: false };
 }
 
 async function resolveAuth(
@@ -538,16 +597,17 @@ app.get('/api/games/:code', async (req, res) => {
       return;
     }
 
-    const participants = await queryAll<{
-      id: number;
-      name: string;
-      is_organizer: number;
-      joined_at: string;
-    }>('SELECT id, name, is_organizer, joined_at FROM participants WHERE game_id = ? ORDER BY id ASC', [
-      game.id,
+    const [participants, auth] = await Promise.all([
+      queryAll<{
+        id: number;
+        name: string;
+        is_organizer: number;
+        joined_at: string;
+      }>('SELECT id, name, is_organizer, joined_at FROM participants WHERE game_id = ? ORDER BY id ASC', [
+        game.id,
+      ]),
+      resolveAuth(req, game),
     ]);
-
-    const auth = await resolveAuth(req, game);
 
     res.json({
       game: sanitizeGamePublic(game),
@@ -814,29 +874,35 @@ app.get('/api/my-games', async (req, res) => {
     const googleUser = readUserSession(req);
     const activeEmail =
       googleUser?.email || (req.signedCookies?.kk_email as string | undefined) || '';
-    const codes = Object.keys(sessions);
+    const codes = Object.keys(sessions).map((c) => c.trim().toUpperCase()).filter(Boolean);
 
-    const sessionGames = await Promise.all(codes.map((c) => getGameByCode(c)));
-    const accountGames = googleUser?.email
-      ? await queryAll<GameRow>(
-          `SELECT DISTINCT g.*
-           FROM games g
-           LEFT JOIN participants p ON p.game_id = g.id
-           WHERE LOWER(g.organizer_email) = LOWER(?)
-              OR LOWER(p.email) = LOWER(?)
-           ORDER BY g.created_at DESC`,
-          [googleUser.email, googleUser.email]
-        )
-      : [];
+    const clauses: string[] = [];
+    const args: Array<string> = [];
+    if (codes.length > 0) {
+      clauses.push(`g.code IN (${codes.map(() => '?').join(', ')})`);
+      args.push(...codes);
+    }
+    if (googleUser?.email) {
+      clauses.push('LOWER(g.organizer_email) = LOWER(?)');
+      clauses.push('LOWER(p.email) = LOWER(?)');
+      args.push(googleUser.email, googleUser.email);
+    }
+
+    const combinedGames =
+      clauses.length > 0
+        ? await queryAll<GameRow>(
+            `SELECT DISTINCT g.*
+             FROM games g
+             LEFT JOIN participants p ON p.game_id = g.id
+             WHERE ${clauses.join(' OR ')}
+             ORDER BY g.created_at DESC`,
+            args
+          )
+        : [];
 
     const mergedMap = new Map<string, GameRow>();
-    for (const g of accountGames) {
+    for (const g of combinedGames) {
       mergedMap.set(g.code, g);
-    }
-    for (const g of sessionGames) {
-      if (g && !mergedMap.has(g.code)) {
-        mergedMap.set(g.code, g);
-      }
     }
 
     const result: Array<{
@@ -891,7 +957,12 @@ app.get('/api/games/:code/dashboard', async (req, res) => {
       return;
     }
 
-    const auth = await resolveAuth(req, game);
+    const allParticipants = await queryAll<ParticipantRow>(
+      'SELECT * FROM participants WHERE game_id = ? ORDER BY id ASC',
+      [game.id]
+    );
+
+    const auth = resolveAuthFromList(req, game, allParticipants);
     if (!auth.participant && !auth.isOrganizer) {
       res.status(401).json({ error: 'Please sign in with your email and PIN or magic link to view this game.' });
       return;
@@ -908,12 +979,48 @@ app.get('/api/games/:code/dashboard', async (req, res) => {
       writeSessionMap(req, res, sessions, auth.participant?.email || game.organizer_email);
     }
 
-    const allParticipants = await queryAll<ParticipantRow>(
-      'SELECT * FROM participants WHERE game_id = ? ORDER BY id ASC',
-      [game.id]
-    );
-
     const today = new Date().toISOString().slice(0, 10);
+
+    const needsParticipantData = Boolean(auth.participant && game.status !== 'registration');
+    const myId = auth.participant ? Number(auth.participant.id) : 0;
+
+    const [assignment, rawSent, rawReceived, taskCounts, allAssignments] = await Promise.all([
+      needsParticipantData
+        ? queryOne<{ giftee_id: number }>(
+            'SELECT giftee_id FROM assignments WHERE game_id = ? AND santa_id = ?',
+            [game.id, myId]
+          )
+        : Promise.resolve(undefined),
+      needsParticipantData
+        ? queryAll<TaskRow>(
+            'SELECT * FROM tasks WHERE game_id = ? AND santa_id = ? ORDER BY day_number DESC, id DESC',
+            [game.id, myId]
+          )
+        : Promise.resolve([] as TaskRow[]),
+      needsParticipantData
+        ? queryAll<TaskRow>(
+            'SELECT * FROM tasks WHERE game_id = ? AND giftee_id = ? ORDER BY day_number DESC, id DESC',
+            [game.id, myId]
+          )
+        : Promise.resolve([] as TaskRow[]),
+      auth.isOrganizer
+        ? queryAll<{ santa_id: number; total: number; today_count: number }>(
+            `SELECT santa_id,
+                    COUNT(*) as total,
+                    SUM(CASE WHEN date(created_at) = ? THEN 1 ELSE 0 END) as today_count
+             FROM tasks
+             WHERE game_id = ?
+             GROUP BY santa_id`,
+            [today, game.id]
+          )
+        : Promise.resolve([] as Array<{ santa_id: number; total: number; today_count: number }>),
+      game.status === 'revealed'
+        ? queryAll<{ santa_id: number; giftee_id: number }>(
+            'SELECT santa_id, giftee_id FROM assignments WHERE game_id = ?',
+            [game.id]
+          )
+        : Promise.resolve([] as Array<{ santa_id: number; giftee_id: number }>),
+    ]);
 
     let myGiftee: { id: number; name: string; email: string; giftHint: string } | null = null;
     let sentTasks: Array<Omit<TaskRow, 'santa_id' | 'giftee_id'>> = [];
@@ -931,23 +1038,7 @@ app.get('/api/games/:code/dashboard', async (req, res) => {
       senderName?: string;
     }> = [];
 
-    if (auth.participant && game.status !== 'registration') {
-      const myId = Number(auth.participant.id);
-      const [assignment, rawSent, rawReceived] = await Promise.all([
-        queryOne<{ giftee_id: number }>(
-          'SELECT giftee_id FROM assignments WHERE game_id = ? AND santa_id = ?',
-          [game.id, myId]
-        ),
-        queryAll<TaskRow>(
-          'SELECT * FROM tasks WHERE game_id = ? AND santa_id = ? ORDER BY day_number DESC, id DESC',
-          [game.id, myId]
-        ),
-        queryAll<TaskRow>(
-          'SELECT * FROM tasks WHERE game_id = ? AND giftee_id = ? ORDER BY day_number DESC, id DESC',
-          [game.id, myId]
-        ),
-      ]);
-
+    if (needsParticipantData) {
       if (assignment) {
         const g = allParticipants.find((p) => Number(p.id) === Number(assignment.giftee_id));
         if (g) {
@@ -1008,15 +1099,6 @@ app.get('/api/games/:code/dashboard', async (req, res) => {
     }> | null = null;
 
     if (auth.isOrganizer) {
-      const taskCounts = await queryAll<{ santa_id: number; total: number; today_count: number }>(
-        `SELECT santa_id,
-                COUNT(*) as total,
-                SUM(CASE WHEN date(created_at) = ? THEN 1 ELSE 0 END) as today_count
-         FROM tasks
-         WHERE game_id = ?
-         GROUP BY santa_id`,
-        [today, game.id]
-      );
       const countMap = new Map(taskCounts.map((r) => [Number(r.santa_id), r]));
 
       organizerStats = allParticipants.map((p) => {
@@ -1049,11 +1131,6 @@ app.get('/api/games/:code/dashboard', async (req, res) => {
     } | null = null;
 
     if (game.status === 'revealed') {
-      const allAssignments = await queryAll<{ santa_id: number; giftee_id: number }>(
-        'SELECT santa_id, giftee_id FROM assignments WHERE game_id = ?',
-        [game.id]
-      );
-
       let mySanta: { id: number; name: string; email: string } | null = null;
       let guessedCorrectly: boolean | null = null;
 
@@ -1750,6 +1827,17 @@ app.post('/api/games/:code/reveal', async (req, res) => {
   }
 });
 
+// Lightweight unread count for navbar badge without downloading full email HTML bodies
+app.get('/api/emails/unread-count', async (_req, res) => {
+  try {
+    const row = await queryOne<{ c: number }>('SELECT COUNT(*) as c FROM emails WHERE is_read = 0');
+    res.json({ unreadCount: Number(row?.c ?? 0) });
+  } catch (err) {
+    console.error('GET /api/emails/unread-count error:', err);
+    res.status(500).json({ error: 'Failed to load unread count.' });
+  }
+});
+
 // Kris Kringle Mailroom (Email Preview Outbox/Inbox)
 app.get('/api/emails', async (req, res) => {
   try {
@@ -1809,8 +1897,21 @@ app.post('/api/emails/:id/read', async (req, res) => {
 // Production static serving (if dist/ exists)
 const distDir = path.resolve(process.cwd(), 'dist');
 if (fs.existsSync(distDir)) {
-  app.use(express.static(distDir));
+  app.use(
+    '/assets',
+    express.static(path.join(distDir, 'assets'), {
+      maxAge: '1y',
+      immutable: true,
+    })
+  );
+  app.use(
+    express.static(distDir, {
+      maxAge: '1h',
+      index: false,
+    })
+  );
   app.get('/{*splat}', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(path.join(distDir, 'index.html'));
   });
 }

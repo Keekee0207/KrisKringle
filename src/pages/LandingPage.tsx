@@ -84,7 +84,7 @@ export function LandingPage({
       budget: string;
       role: string;
     }>
-  >([]);
+  >(() => api.getCachedMyGames()?.games || []);
 
   const refreshHomeData = () => {
     api

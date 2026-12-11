@@ -1,5 +1,26 @@
 import { AuthUser, DashboardPayload, EmailItem, GamePublic, ParticipantPublic } from './types';
 
+type MyGamesResponse = {
+  activeEmail: string;
+  user?: AuthUser | null;
+  games: Array<{
+    code: string;
+    name: string;
+    status: string;
+    exchangeDate: string;
+    budget: string;
+    role: string;
+  }>;
+};
+
+const dashboardCache = new Map<string, { payload: DashboardPayload; ts: number }>();
+let myGamesCache: { payload: MyGamesResponse; ts: number } | null = null;
+
+export function clearApiCache() {
+  dashboardCache.clear();
+  myGamesCache = null;
+}
+
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch(url, {
     credentials: 'include',
@@ -17,10 +38,15 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  getCachedMyGames: (): MyGamesResponse | null => myGamesCache?.payload ?? null,
+
+  getCachedDashboard: (code: string): DashboardPayload | null =>
+    dashboardCache.get(code.trim().toUpperCase())?.payload ?? null,
+
   getStats: () =>
     request<{ gamesCount: number; tasksCount: number; emailsCount: number; smtpConfigured: boolean }>('/api/stats'),
 
-  createGame: (payload: {
+  createGame: async (payload: {
     groupName: string;
     description?: string;
     creatorName: string;
@@ -32,15 +58,18 @@ export const api = {
     budgetMax: number;
     startDate: string;
     exchangeDate: string;
-  }) =>
-    request<{
+  }) => {
+    const res = await request<{
       game: GamePublic;
       inviteUrl: string;
       magicUrl: string;
       accessToken: string;
       accessPin: string;
       participantId: number | null;
-    }>('/api/games', { method: 'POST', body: JSON.stringify(payload) }),
+    }>('/api/games', { method: 'POST', body: JSON.stringify(payload) });
+    clearApiCache();
+    return res;
+  },
 
   getLobby: (code: string) =>
     request<{
@@ -51,25 +80,31 @@ export const api = {
       isOrganizer: boolean;
     }>(`/api/games/${encodeURIComponent(code)}`),
 
-  joinGame: (code: string, payload: { name: string; email: string; giftHint?: string }) =>
-    request<{
+  joinGame: async (code: string, payload: { name: string; email: string; giftHint?: string }) => {
+    const res = await request<{
       participant: { id: number; name: string; email: string; giftHint: string };
       accessToken: string;
       accessPin: string;
       magicUrl: string;
-    }>(`/api/games/${encodeURIComponent(code)}/join`, { method: 'POST', body: JSON.stringify(payload) }),
+    }>(`/api/games/${encodeURIComponent(code)}/join`, { method: 'POST', body: JSON.stringify(payload) });
+    clearApiCache();
+    return res;
+  },
 
-  login: (payload: {
+  login: async (payload: {
     gameCode: string;
     email?: string;
     pin?: string;
     token?: string;
     sendPinEmail?: boolean;
-  }) =>
-    request<{ ok: boolean; gameCode?: string; pinEmailSent?: boolean }>('/api/auth/login', {
+  }) => {
+    const res = await request<{ ok: boolean; gameCode?: string; pinEmailSent?: boolean }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    });
+    clearApiCache();
+    return res;
+  },
 
   getAuthMe: () =>
     request<{
@@ -78,46 +113,54 @@ export const api = {
       googleConfigured: boolean;
     }>('/api/auth/me'),
 
-  googleLogin: (credential: string) =>
-    request<{ ok: boolean; user: AuthUser }>('/api/auth/google', {
+  googleLogin: async (credential: string) => {
+    const res = await request<{ ok: boolean; user: AuthUser }>('/api/auth/google', {
       method: 'POST',
       body: JSON.stringify({ credential }),
-    }),
+    });
+    clearApiCache();
+    return res;
+  },
 
-  registerAccount: (payload: { name: string; email: string; password: string }) =>
-    request<{ ok: boolean; user: AuthUser }>('/api/auth/register', {
+  registerAccount: async (payload: { name: string; email: string; password: string }) => {
+    const res = await request<{ ok: boolean; user: AuthUser }>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    });
+    clearApiCache();
+    return res;
+  },
 
-  signInAccount: (payload: { email: string; password: string }) =>
-    request<{ ok: boolean; user: AuthUser }>('/api/auth/signin', {
+  signInAccount: async (payload: { email: string; password: string }) => {
+    const res = await request<{ ok: boolean; user: AuthUser }>('/api/auth/signin', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    });
+    clearApiCache();
+    return res;
+  },
 
-  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  logout: async () => {
+    const res = await request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
+    clearApiCache();
+    return res;
+  },
 
-  getMyGames: () =>
-    request<{
-      activeEmail: string;
-      user?: AuthUser | null;
-      games: Array<{
-        code: string;
-        name: string;
-        status: string;
-        exchangeDate: string;
-        budget: string;
-        role: string;
-      }>;
-    }>('/api/my-games'),
+  getMyGames: async (): Promise<MyGamesResponse> => {
+    const res = await request<MyGamesResponse>('/api/my-games');
+    myGamesCache = { payload: res, ts: Date.now() };
+    return res;
+  },
 
-  getDashboard: (code: string, token?: string | null) =>
-    request<DashboardPayload>(
+  getDashboard: async (code: string, token?: string | null) => {
+    const res = await request<DashboardPayload>(
       `/api/games/${encodeURIComponent(code)}/dashboard${token ? `?token=${encodeURIComponent(token)}` : ''}`
-    ),
+    );
+    dashboardCache.set(code.trim().toUpperCase(), { payload: res, ts: Date.now() });
+    return res;
+  },
 
-  updateConfig: (
+  updateConfig: async (
     code: string,
     payload: Partial<{
       name: string;
@@ -128,30 +171,44 @@ export const api = {
       startDate: string;
       exchangeDate: string;
     }>
-  ) =>
-    request<{ game: GamePublic }>(`/api/games/${encodeURIComponent(code)}/config`, {
+  ) => {
+    const res = await request<{ game: GamePublic }>(`/api/games/${encodeURIComponent(code)}/config`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
-    }),
+    });
+    clearApiCache();
+    return res;
+  },
 
-  updateMe: (code: string, payload: { giftHint?: string; giftReady?: boolean }) =>
-    request<{ ok: boolean }>(`/api/games/${encodeURIComponent(code)}/me`, {
+  updateMe: async (code: string, payload: { giftHint?: string; giftReady?: boolean }) => {
+    const res = await request<{ ok: boolean }>(`/api/games/${encodeURIComponent(code)}/me`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
-    }),
+    });
+    dashboardCache.delete(code.trim().toUpperCase());
+    return res;
+  },
 
-  removeParticipant: (code: string, participantId: number) =>
-    request<{ ok: boolean }>(`/api/games/${encodeURIComponent(code)}/participants/${participantId}`, {
-      method: 'DELETE',
-    }),
+  removeParticipant: async (code: string, participantId: number) => {
+    const res = await request<{ ok: boolean }>(
+      `/api/games/${encodeURIComponent(code)}/participants/${participantId}`,
+      { method: 'DELETE' }
+    );
+    dashboardCache.delete(code.trim().toUpperCase());
+    return res;
+  },
 
-  assignPairs: (code: string) =>
-    request<{ ok: boolean; assignedCount: number }>(`/api/games/${encodeURIComponent(code)}/assign`, {
-      method: 'POST',
-    }),
+  assignPairs: async (code: string) => {
+    const res = await request<{ ok: boolean; assignedCount: number }>(
+      `/api/games/${encodeURIComponent(code)}/assign`,
+      { method: 'POST' }
+    );
+    clearApiCache();
+    return res;
+  },
 
-  sendTask: (code: string, payload: { title: string; message: string; clueHint?: string }) =>
-    request<{
+  sendTask: async (code: string, payload: { title: string; message: string; clueHint?: string }) => {
+    const res = await request<{
       ok: boolean;
       taskId: number;
       dayNumber: number;
@@ -161,34 +218,51 @@ export const api = {
     }>(`/api/games/${encodeURIComponent(code)}/tasks`, {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    });
+    dashboardCache.delete(code.trim().toUpperCase());
+    return res;
+  },
 
-  completeTask: (code: string, taskId: number, payload: { completed: boolean; reply?: string }) =>
-    request<{ ok: boolean }>(`/api/games/${encodeURIComponent(code)}/tasks/${taskId}/complete`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  completeTask: async (code: string, taskId: number, payload: { completed: boolean; reply?: string }) => {
+    const res = await request<{ ok: boolean }>(
+      `/api/games/${encodeURIComponent(code)}/tasks/${taskId}/complete`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    );
+    dashboardCache.delete(code.trim().toUpperCase());
+    return res;
+  },
 
   sendReminders: (code: string) =>
     request<{ ok: boolean; remindedCount: number }>(`/api/games/${encodeURIComponent(code)}/reminders`, {
       method: 'POST',
     }),
 
-  openExchange: (code: string) =>
-    request<{ ok: boolean }>(`/api/games/${encodeURIComponent(code)}/open-exchange`, {
+  openExchange: async (code: string) => {
+    const res = await request<{ ok: boolean }>(`/api/games/${encodeURIComponent(code)}/open-exchange`, {
       method: 'POST',
-    }),
+    });
+    clearApiCache();
+    return res;
+  },
 
-  submitGuess: (code: string, payload: { guessedSantaId: number; giftOpened?: boolean }) =>
-    request<{ ok: boolean }>(`/api/games/${encodeURIComponent(code)}/guess`, {
+  submitGuess: async (code: string, payload: { guessedSantaId: number; giftOpened?: boolean }) => {
+    const res = await request<{ ok: boolean }>(`/api/games/${encodeURIComponent(code)}/guess`, {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    });
+    dashboardCache.delete(code.trim().toUpperCase());
+    return res;
+  },
 
-  revealGame: (code: string) =>
-    request<{ ok: boolean }>(`/api/games/${encodeURIComponent(code)}/reveal`, {
+  revealGame: async (code: string) => {
+    const res = await request<{ ok: boolean }>(`/api/games/${encodeURIComponent(code)}/reveal`, {
       method: 'POST',
-    }),
+    });
+    clearApiCache();
+    return res;
+  },
+
+  getUnreadCount: () => request<{ unreadCount: number }>('/api/emails/unread-count'),
 
   getEmails: (params?: { email?: string; gameCode?: string }) => {
     const qs = new URLSearchParams();
