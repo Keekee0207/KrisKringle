@@ -439,15 +439,18 @@ app.post('/api/auth/logout', (req, res) => {
 
 app.get('/api/stats', async (_req, res) => {
   try {
-    const [g, t, e] = await Promise.all([
+    const [g, t, e, u] = await Promise.all([
       queryOne<{ c: number }>('SELECT COUNT(*) as c FROM games'),
       queryOne<{ c: number }>('SELECT COUNT(*) as c FROM tasks'),
       queryOne<{ c: number }>('SELECT COUNT(*) as c FROM emails'),
+      queryOne<{ c: number }>('SELECT COUNT(*) as c FROM users'),
     ]);
     res.json({
       gamesCount: Number(g?.c ?? 0),
       tasksCount: Number(t?.c ?? 0),
       emailsCount: Number(e?.c ?? 0),
+      usersCount: Number(u?.c ?? 0),
+      tursoConfigured: isTursoConfigured(),
       smtpConfigured: isSmtpConfigured(),
     });
   } catch (err) {
