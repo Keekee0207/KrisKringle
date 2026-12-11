@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRight, KeyRound, Mail, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, KeyRound, Mail, Sparkles } from 'lucide-react';
 import { api } from '../api';
 import { AuthUser } from '../types';
 import { EmailPasswordAuthForm } from '../components/EmailPasswordAuthForm';
@@ -82,6 +82,22 @@ export function LoginPage({
     <div>
       <section className="ground-paper" style={{ padding: '124px 0 88px', minHeight: '80vh' }}>
         <div className="container" style={{ maxWidth: '960px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '18px' }}>
+            <button
+              type="button"
+              onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/'))}
+              className="btn btn--small btn--ghost"
+            >
+              <ArrowLeft size={14} />
+              <span>Back</span>
+            </button>
+            {myGames.length > 0 && (
+              <Link to={`/game/${myGames[0].code}`} className="btn btn--small btn--red">
+                <ArrowLeft size={14} />
+                <span>Return to {myGames[0].name} Dashboard</span>
+              </Link>
+            )}
+          </div>
           <div style={{ marginBottom: '34px', display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
             <img
               src="/logo-kris-kringle.png"

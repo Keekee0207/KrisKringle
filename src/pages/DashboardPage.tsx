@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   Bell,
   Calendar,
   Check,
@@ -57,6 +58,7 @@ const CHALLENGE_PRESETS = [
 
 export function DashboardPage({ onEmailActivity, onOpenMailroom, authUser = null }: DashboardPageProps) {
   const { code = '' } = useParams();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const tokenParam = searchParams.get('token');
   const prevAuthRef = useRef<AuthUser | null>(authUser);
@@ -480,6 +482,45 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom, authUser = null
           <DecoratedTree size={108} />
         </div>
         <div className="container" style={{ position: 'relative', zIndex: 10 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '14px' }}>
+            <button
+              type="button"
+              onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/'))}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '6px 13px',
+                borderRadius: '999px',
+                border: '1px solid rgba(255,253,248,0.28)',
+                background: 'rgba(19,17,17,0.22)',
+                color: '#fffdf8',
+                fontSize: '12.5px',
+                fontWeight: 650,
+                cursor: 'pointer',
+              }}
+            >
+              <ArrowLeft size={14} />
+              <span>Back</span>
+            </button>
+            <Link
+              to="/"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '6px 13px',
+                borderRadius: '999px',
+                border: '1px solid rgba(255,253,248,0.2)',
+                background: 'rgba(255,253,248,0.1)',
+                color: '#fffdf8',
+                fontSize: '12.5px',
+                fontWeight: 600,
+              }}
+            >
+              <span>Home</span>
+            </Link>
+          </div>
           <div
             style={{
               display: 'flex',
@@ -646,6 +687,17 @@ export function DashboardPage({ onEmailActivity, onOpenMailroom, authUser = null
             }}
           >
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              {me && tab !== 'mission' && (
+                <button
+                  type="button"
+                  onClick={() => setTab('mission')}
+                  className="btn btn--small btn--ghost"
+                  title="Return to main Secret Santa dashboard"
+                >
+                  <ArrowLeft size={14} />
+                  <span>Back to Dashboard</span>
+                </button>
+              )}
               {me && (
                 <>
                   <button

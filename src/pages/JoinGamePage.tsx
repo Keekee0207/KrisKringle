@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowRight, Calendar, Gift, Users, CheckCircle2, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Calendar, Gift, Users, CheckCircle2, Sparkles } from 'lucide-react';
 import { api } from '../api';
 import { AuthUser, GamePublic, ParticipantPublic } from '../types';
 import { EmailPasswordAuthForm } from '../components/EmailPasswordAuthForm';
@@ -108,6 +108,26 @@ export function JoinGamePage({
             <div className="join-grid">
               {/* Left: Group configuration & participant roster */}
               <div>
+                <div style={{ marginBottom: '12px' }}>
+                  <Link
+                    to="/"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '6px 13px',
+                      borderRadius: '999px',
+                      border: '1px solid rgba(255,253,248,0.28)',
+                      background: 'rgba(19,17,17,0.22)',
+                      color: '#fffdf8',
+                      fontSize: '12.5px',
+                      fontWeight: 650,
+                    }}
+                  >
+                    <ArrowLeft size={14} />
+                    <span>Back to Home</span>
+                  </Link>
+                </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap', marginBottom: '12px' }}>
                   <WavingSanta size={120} />
                   <div>
