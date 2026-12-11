@@ -2,9 +2,10 @@ import { Link } from 'react-router-dom';
 
 interface FooterProps {
   onOpenMailroom: () => void;
+  showMailroom?: boolean;
 }
 
-export function Footer({ onOpenMailroom }: FooterProps) {
+export function Footer({ onOpenMailroom, showMailroom = false }: FooterProps) {
   return (
     <footer className="ground-ink" style={{ padding: '56px 0 44px' }}>
       <div className="container">
@@ -46,9 +47,11 @@ export function Footer({ onOpenMailroom }: FooterProps) {
             <Link to="/login" className="link-btn" style={{ fontSize: '15px' }}>
               sign in / join
             </Link>
-            <button type="button" onClick={onOpenMailroom} className="link-btn" style={{ fontSize: '15px' }}>
-              kris kringle mailroom
-            </button>
+            {showMailroom && (
+              <button type="button" onClick={onOpenMailroom} className="link-btn" style={{ fontSize: '15px' }}>
+                kris kringle mailroom
+              </button>
+            )}
           </nav>
         </div>
       </div>

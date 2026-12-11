@@ -99,29 +99,31 @@ export function Navbar({
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={onOpenMailroom}
-            className={`btn btn--small ${overRedHero && !scrolled ? 'btn--ghost' : 'btn--ghost'}`}
-            title="Inspect delivered & simulated emails in the Kris Kringle Mailroom"
-          >
-            <Mail size={15} />
-            <span>mailroom</span>
-            {unreadCount > 0 && (
-              <span
-                style={{
-                  background: 'var(--red)',
-                  color: 'var(--white)',
-                  borderRadius: '999px',
-                  padding: '1px 7px',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                }}
-              >
-                {unreadCount}
-              </span>
-            )}
-          </button>
+          {authUser && (
+            <button
+              type="button"
+              onClick={onOpenMailroom}
+              className={`btn btn--small ${overRedHero && !scrolled ? 'btn--ghost' : 'btn--ghost'}`}
+              title="Inspect delivered & simulated emails in the Kris Kringle Mailroom"
+            >
+              <Mail size={15} />
+              <span>mailroom</span>
+              {unreadCount > 0 && (
+                <span
+                  style={{
+                    background: 'var(--red)',
+                    color: 'var(--white)',
+                    borderRadius: '999px',
+                    padding: '1px 7px',
+                    fontSize: '11px',
+                    fontWeight: 700,
+                  }}
+                >
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+          )}
 
           {location.pathname !== '/login' && (
             <Link to="/login" className="btn btn--small btn--ghost">

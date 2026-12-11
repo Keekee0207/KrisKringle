@@ -1827,10 +1827,35 @@ app.post('/api/games/:code/reveal', async (req, res) => {
   }
 });
 
+function getAuthorizedMailEmails(req: Request): string[] {
+  const emailSet = new Set<string>();
+  const user = readUserSession(req);
+  if (user?.email) {
+    emailSet.add(user.email.trim().toLowerCase());
+  }
+  const sessions = readSessionMap(req);
+  for (const entry of Object.values(sessions)) {
+    if (entry?.email) {
+      emailSet.add(entry.email.trim().toLowerCase());
+    }
+  }
+  return Array.from(emailSet);
+}
+
 // Lightweight unread count for navbar badge without downloading full email HTML bodies
-app.get('/api/emails/unread-count', async (_req, res) => {
+app.get('/api/emails/unread-count', async (req, res) => {
   try {
-    const row = await queryOne<{ c: number }>('SELECT COUNT(*) as c FROM emails WHERE is_read = 0');
+    const allowedEmails = getAuthorizedMailEmails(req);
+    if (allowedEmails.length === 0) {
+      res.json({ unreadCount: 0 });
+      return;
+    }
+
+    const placeholders = allowedEmails.map(() => '?').join(', ');
+    const row = await queryOne<{ c: number }>(
+      `SELECT COUNT(*) as c FROM emails WHERE is_read = 0 AND LOWER(recipient_email) IN (${placeholders})`,
+      allowedEmails
+    );
     res.json({ unreadCount: Number(row?.c ?? 0) });
   } catch (err) {
     console.error('GET /api/emails/unread-count error:', err);
@@ -1838,14 +1863,25 @@ app.get('/api/emails/unread-count', async (_req, res) => {
   }
 });
 
-// Kris Kringle Mailroom (Email Preview Outbox/Inbox)
+// Kris Kringle Mailroom (Email Preview Outbox/Inbox) - scoped strictly to signed-in user
 app.get('/api/emails', async (req, res) => {
   try {
+    const allowedEmails = getAuthorizedMailEmails(req);
+    if (allowedEmails.length === 0) {
+      res.json({
+        smtpConfigured: isSmtpConfigured(),
+        emailTransport: getEmailTransportName(),
+        emails: [],
+      });
+      return;
+    }
+
     const emailFilter = ((req.query.email as string) || '').trim().toLowerCase();
     const gameCodeFilter = ((req.query.gameCode as string) || '').trim().toUpperCase();
 
-    let query = 'SELECT * FROM emails WHERE 1=1';
-    const params: Array<string | number> = [];
+    const placeholders = allowedEmails.map(() => '?').join(', ');
+    let query = `SELECT * FROM emails WHERE LOWER(recipient_email) IN (${placeholders})`;
+    const params: Array<string | number> = [...allowedEmails];
 
     if (emailFilter) {
       query += ' AND LOWER(recipient_email) = ?';
@@ -1886,7 +1922,16 @@ app.get('/api/emails', async (req, res) => {
 
 app.post('/api/emails/:id/read', async (req, res) => {
   try {
-    await executeSql('UPDATE emails SET is_read = 1 WHERE id = ?', [Number(req.params.id)]);
+    const allowedEmails = getAuthorizedMailEmails(req);
+    if (allowedEmails.length === 0) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const placeholders = allowedEmails.map(() => '?').join(', ');
+    await executeSql(
+      `UPDATE emails SET is_read = 1 WHERE id = ? AND LOWER(recipient_email) IN (${placeholders})`,
+      [Number(req.params.id), ...allowedEmails]
+    );
     res.json({ ok: true });
   } catch (err) {
     console.error('POST /api/emails/:id/read error:', err);

@@ -38,25 +38,32 @@ function AppShell() {
         setAuthUser(res.user);
         setGoogleClientId(res.googleClientId);
         setGoogleConfigured(res.googleConfigured);
+        refreshUnread(res.user);
       })
       .catch(() => {});
   };
 
   const handleAuthSuccess = (user: AuthUser) => {
     setAuthUser(user);
-    refreshUnread();
+    refreshUnread(user);
   };
 
   const handleLogout = async () => {
     await api.logout().catch(() => {});
     setAuthUser(null);
-    refreshUnread();
+    setUnreadCount(0);
+    setMailOpen(false);
     if (location.pathname.startsWith('/game/') || location.search.includes('token=')) {
       navigate('/', { replace: true });
     }
   };
 
-  const refreshUnread = () => {
+  const refreshUnread = (userOverride?: AuthUser | null) => {
+    const activeUser = userOverride !== undefined ? userOverride : authUser;
+    if (!activeUser) {
+      setUnreadCount(0);
+      return;
+    }
     api
       .getUnreadCount()
       .then((res) => {
@@ -71,7 +78,7 @@ function AppShell() {
 
   useEffect(() => {
     refreshUnread();
-  }, [location.pathname]);
+  }, [location.pathname, authUser]);
 
   const openMailroom = (opts?: { gameCode?: string; email?: string }) => {
     setMailFilter(opts || {});
@@ -158,7 +165,7 @@ function AppShell() {
         </Routes>
       </Suspense>
 
-      <Footer onOpenMailroom={() => openMailroom()} />
+      <Footer onOpenMailroom={() => openMailroom()} showMailroom={Boolean(authUser)} />
 
       {mailOpen && (
         <Suspense fallback={null}>
